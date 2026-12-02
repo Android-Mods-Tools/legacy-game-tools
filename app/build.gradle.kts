@@ -21,10 +21,10 @@ android {
     buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = "dev.ryuya.legacygametools"
-        minSdk = 37
+        minSdk = 36
         targetSdk = 37
-        versionCode = 16
-        versionName = "0.2.5"
+        versionCode = 17
+        versionName = "0.2.6"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
     }

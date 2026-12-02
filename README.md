@@ -1,6 +1,6 @@
 # Legacy Game Tools
 
-インストールにはAndroid 17（API 37）以降が必要です。
+インストールにはARM64版のAndroid 16（API 36）以降が必要です。
 
 [日本語](README.md) · [English](README.en.md)
 
@@ -21,7 +21,7 @@ arm64版の特定のUnityエンジンに対応します。同じゲーム名で�
 
 ## 使い方
 
-1. [GitHub Releases](https://github.com/OneUI-Mods/legacy-game-tools/releases)から署名済みrelease APKをインストールします。
+1. [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases)から署名済みrelease APKをインストールします。
 2. root環境のVectorなど、Xposed API 102に対応するフレームワークでモジュールを有効にします。
 3. 対象として上記2本を選択します。SystemUIやシステムフレームワークを選ぶ必要はありません。
 4. 本アプリで使いたいゲームの互換修正をONにし、ゲームを終了して起動し直します。

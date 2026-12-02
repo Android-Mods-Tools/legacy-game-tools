@@ -1,6 +1,6 @@
 # Legacy Game Tools
 
-Installation requires Android 17 (API 37) or later.
+Installation requires Android 16 (API 36) or later on ARM64.
 
 [日本語](README.md) · English
 
@@ -21,7 +21,7 @@ The module supports specific arm64 Unity-engine builds. It does not apply to unr
 
 ## Setup
 
-1. Install the signed release APK from [GitHub Releases](https://github.com/OneUI-Mods/legacy-game-tools/releases).
+1. Install the signed release APK from [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases).
 2. Enable it in an Xposed API 102 framework such as Vector on a rooted device.
 3. Select the two games above as targets. SystemUI and the system framework are not required.
 4. Enable compatibility for the game in this app, close the game, and reopen it.
