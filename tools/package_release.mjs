@@ -24,14 +24,14 @@ function member(apk, name) {
 }
 function validate(apk) {
   const badging = capture(join(tools, 'aapt2'), 'dump', 'badging', apk);
-  requireCondition(badging.includes("package: name='dev.ryuya.legacygametools'") &&
+  requireCondition(badging.includes("package: name='net.ryuya_dev.legacygametools'") &&
     badging.includes("targetSdkVersion:'37'") && !badging.includes('application-debuggable'), 'Unexpected APK or variant');
   const manifest = capture(join(tools, 'aapt2'), 'dump', 'xmltree', apk, '--file', 'AndroidManifest.xml');
   requireCondition(!/testactivity|probeactivity|fixtureactivity|instrumentation/i.test(manifest), 'Test component in release');
   const prefix = 'META-INF/xposed/';
   const props = member(apk, prefix + 'module.prop').toString();
   requireCondition(props.includes('minApiVersion=102') && props.includes('targetApiVersion=102'), 'API 102 metadata missing');
-  requireCondition(member(apk, prefix + 'java_init.list').toString().trim() === 'dev.ryuya.legacygametools.HookEntry', 'Unexpected Java entry');
+  requireCondition(member(apk, prefix + 'java_init.list').toString().trim() === 'net.ryuya_dev.legacygametools.HookEntry', 'Unexpected Java entry');
   requireCondition(member(apk, prefix + 'native_init.list').toString().trim() === 'liblegacycompat.so', 'Unexpected native entry');
   const scopes = member(apk, prefix + 'scope.list').toString().trim().split(/\s+/).sort();
   requireCondition(scopes.join(',') === ['com.bushiroad.d4djddedition', 'com.sega.pjsekai.re'].sort().join(','), 'Unexpected scope');

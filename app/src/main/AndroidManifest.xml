@@ -10,6 +10,6 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <provider android:name=".ConfigProvider" android:authorities="dev.ryuya.legacygametools.config" android:exported="true" android:grantUriPermissions="false"/>
+        <provider android:name=".ConfigProvider" android:authorities="net.ryuya_dev.legacygametools.config" android:exported="true" android:grantUriPermissions="false"/>
     </application>
 </manifest>

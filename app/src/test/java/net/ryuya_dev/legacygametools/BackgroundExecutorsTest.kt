@@ -1,4 +1,4 @@
-package dev.ryuya.legacygametools
+package net.ryuya_dev.legacygametools
 
 import java.util.Collections
 import java.util.concurrent.CountDownLatch

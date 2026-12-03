@@ -1,4 +1,4 @@
-package dev.ryuya.legacygametools.startup
+package net.ryuya_dev.legacygametools.startup
 
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference

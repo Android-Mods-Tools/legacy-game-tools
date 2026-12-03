@@ -1,4 +1,4 @@
-package dev.ryuya.legacygametools
+package net.ryuya_dev.legacygametools
 
 import kotlin.jvm.JvmField
 import kotlin.jvm.JvmStatic

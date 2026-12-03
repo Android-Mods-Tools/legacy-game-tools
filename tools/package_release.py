@@ -24,7 +24,7 @@ def run(*args, capture=False):
 def validate(apk, tools):
     badging = run(tools / "aapt2", "dump", "badging", apk, capture=True).stdout
     if (
-        "package: name='dev.ryuya.legacygametools'" not in badging
+        "package: name='net.ryuya_dev.legacygametools'" not in badging
         or "application-debuggable" in badging
         or "targetSdkVersion:'37'" not in badging
     ):
@@ -39,7 +39,7 @@ def validate(apk, tools):
         capture=True,
     ).stdout
     if ("io.github.libxposed.service.XposedProvider" not in manifest
-            or "dev.ryuya.legacygametools.XposedService" not in manifest):
+            or "net.ryuya_dev.legacygametools.XposedService" not in manifest):
         raise RuntimeError("Missing official API 102 app-side Binder provider")
 
     if any(
@@ -59,7 +59,7 @@ def validate(apk, tools):
             raise RuntimeError("API 102 metadata missing")
         if (
             archive.read(prefix + "java_init.list").decode().strip()
-            != "dev.ryuya.legacygametools.HookEntry"
+            != "net.ryuya_dev.legacygametools.HookEntry"
         ):
             raise RuntimeError("Unexpected module entry")
         if (

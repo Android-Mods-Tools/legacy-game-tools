@@ -1,4 +1,4 @@
-package dev.ryuya.legacygametools
+package net.ryuya_dev.legacygametools
 
 import android.app.Application
 import android.content.Context
@@ -9,7 +9,7 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import dalvik.system.PathClassLoader
-import dev.ryuya.legacygametools.startup.FirstUnlockGate
+import net.ryuya_dev.legacygametools.startup.FirstUnlockGate
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
@@ -153,7 +153,7 @@ class HookEntry : XposedModule() {
         val nativeDigest: String,
         val sekaiBpm: Boolean,
     ) {
-        val bindings: Class<*> = nativeLoader.loadClass("dev.ryuya.legacygametools.nativebridge.NativeBindings")
+        val bindings: Class<*> = nativeLoader.loadClass("net.ryuya_dev.legacygametools.nativebridge.NativeBindings")
     }
 
     private companion object {

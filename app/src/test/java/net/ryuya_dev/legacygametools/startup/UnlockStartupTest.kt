@@ -1,4 +1,4 @@
-package dev.ryuya.legacygametools.startup
+package net.ryuya_dev.legacygametools.startup
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

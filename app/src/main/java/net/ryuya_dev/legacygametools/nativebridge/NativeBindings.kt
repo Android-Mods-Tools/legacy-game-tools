@@ -1,4 +1,4 @@
-package dev.ryuya.legacygametools.nativebridge
+package net.ryuya_dev.legacygametools.nativebridge
 
 /** Loaded once by a loader independent of Vector's replaceable Java module generation. */
 object NativeBindings {

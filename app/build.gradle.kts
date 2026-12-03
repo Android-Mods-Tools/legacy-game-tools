@@ -12,7 +12,7 @@ val releaseKeys =
     }
 
 android {
-    namespace = "dev.ryuya.legacygametools"
+    namespace = "net.ryuya_dev.legacygametools"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
@@ -20,11 +20,11 @@ android {
     ndkVersion = "30.0.16248370"
     buildFeatures { buildConfig = true }
     defaultConfig {
-        applicationId = "dev.ryuya.legacygametools"
+        applicationId = "net.ryuya_dev.legacygametools"
         minSdk = 36
         targetSdk = 37
-        versionCode = 17
-        versionName = "0.2.6"
+        versionCode = 18
+        versionName = "0.2.7"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
     }

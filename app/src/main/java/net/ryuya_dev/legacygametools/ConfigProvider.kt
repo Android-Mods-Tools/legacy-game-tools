@@ -1,4 +1,4 @@
-package dev.ryuya.legacygametools
+package net.ryuya_dev.legacygametools
 
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -94,7 +94,7 @@ class ConfigProvider : ContentProvider() {
     }
 
     companion object {
-        const val AUTHORITY: String = "dev.ryuya.legacygametools.config"
+        const val AUTHORITY: String = "net.ryuya_dev.legacygametools.config"
         @JvmField val URI: Uri = Uri.parse("content://" + ConfigProvider.AUTHORITY)
     }
 }
