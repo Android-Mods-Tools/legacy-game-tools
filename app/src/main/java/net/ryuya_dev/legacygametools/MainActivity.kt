@@ -251,6 +251,7 @@ class MainActivity : AppCompatActivity() {
                             val content =
                                 text(output.toString(StandardCharsets.UTF_8.name()), false)
                             content.setTextIsSelectable(true)
+                            content.setLineSpacing(dp(4f).toFloat(), 1f)
                             content.setPadding(dp(24f), dp(12f), dp(24f), dp(12f))
                             val scroll = ScrollView(this)
                             scroll.addView(content)
