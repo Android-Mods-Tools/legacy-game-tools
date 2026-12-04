@@ -60,7 +60,13 @@ class MainActivity : AppCompatActivity() {
         val page = column()
         page.setPadding(dp(20f), dp(12f), dp(20f), dp(24f))
         scroll.addView(page)
-        page.addView(text(getString(R.string.heading), true))
+        page.addView(
+            styled(
+                text(getString(R.string.heading), true),
+                MaterialR.style.TextAppearance_Material3_HeadlineSmall,
+                MaterialR.attr.colorOnSurface,
+            ),
+        )
         page.addView(text(getString(R.string.setup), false))
         for (game in Games.PACKAGES) addGame(page, game)
         val about = card(page)
@@ -77,12 +83,12 @@ class MainActivity : AppCompatActivity() {
                 )
             },
         )
-        about.addView(source)
+        about.addView(source, buttonSize())
         val licenses = button(getString(R.string.licenses))
         licenses.setOnClickListener(
             android.view.View.OnClickListener { view: View -> showLicenses() },
         )
-        about.addView(licenses)
+        about.addView(licenses, buttonSize())
     }
 
     private fun addGame(page: LinearLayout, game: String) {
@@ -98,8 +104,20 @@ class MainActivity : AppCompatActivity() {
             version = getString(R.string.not_installed)
             installed = false
         }
-        card.addView(text(label, true))
-        card.addView(text(version, false))
+        card.addView(
+            styled(
+                text(label, true),
+                MaterialR.style.TextAppearance_Material3_TitleLarge,
+                MaterialR.attr.colorOnSurface,
+            ),
+        )
+        card.addView(
+            styled(
+                text(version, false),
+                MaterialR.style.TextAppearance_Material3_LabelLarge,
+                if (installed) MaterialR.attr.colorOnSurfaceVariant else MaterialR.attr.colorError,
+            ),
+        )
         val toggle = MaterialSwitch(this)
         toggle.setText(R.string.compatibility)
         toggle.setMinHeight(dp(56f))
@@ -136,7 +154,14 @@ class MainActivity : AppCompatActivity() {
             card.addView(text(getString(R.string.fast_transition_note), false))
         }
         card.addView(text(getString(R.string.restart_note), false))
-        val status = text("", false)
+        val status =
+            styled(
+                text("", false),
+                MaterialR.style.TextAppearance_Material3_BodyLarge,
+                MaterialR.attr.colorOnSurface,
+            )
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE)
+        status.setPadding(0, dp(8f), 0, dp(4f))
         statuses.put(game, status)
         card.addView(status)
         val open = button(getString(R.string.open_game))
@@ -147,7 +172,7 @@ class MainActivity : AppCompatActivity() {
                 if (launch != null) startActivity(launch)
             },
         )
-        card.addView(open)
+        card.addView(open, buttonSize())
     }
 
     private fun addSekaiOption(card: LinearLayout, key: String?, label: Int, enabled: Boolean) {
@@ -263,18 +288,39 @@ class MainActivity : AppCompatActivity() {
         val result = MaterialTextView(this)
         result.setText(value)
         result.setTextAppearance(
-            if (title) MaterialR.style.TextAppearance_Material3_TitleLarge
+            if (title) MaterialR.style.TextAppearance_Material3_TitleMedium
             else MaterialR.style.TextAppearance_Material3_BodyMedium,
         )
-        result.setPadding(0, dp(4f), 0, dp(8f))
+        result.setTextColor(
+            MaterialColors.getColor(
+                result,
+                if (title) MaterialR.attr.colorOnSurface else MaterialR.attr.colorOnSurfaceVariant,
+            ),
+        )
+        if (title) ViewCompat.setAccessibilityHeading(result, true)
+        result.setLineSpacing(dp(2f).toFloat(), 1f)
+        result.setPadding(0, dp(2f), 0, dp(6f))
         return result
+    }
+
+    private fun styled(view: MaterialTextView, style: Int, color: Int): MaterialTextView {
+        view.setTextAppearance(style)
+        view.setTextColor(MaterialColors.getColor(view, color))
+        return view
     }
 
     private fun button(title: String?): MaterialButton {
         val result = MaterialButton(this)
         result.setText(title)
         result.setMinHeight(dp(48f))
+        result.setMinimumHeight(dp(48f))
         return result
+    }
+
+    private fun buttonSize(): LayoutParams {
+        val size = LayoutParams(-1, -2)
+        size.topMargin = dp(8f)
+        return size
     }
 
     private fun dp(value: Float): Int {
