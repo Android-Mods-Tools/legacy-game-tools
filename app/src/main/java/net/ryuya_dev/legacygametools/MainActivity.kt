@@ -115,7 +115,7 @@ class MainActivity : AppCompatActivity() {
             styled(
                 text(version, false),
                 MaterialR.style.TextAppearance_Material3_LabelLarge,
-                if (installed) MaterialR.attr.colorOnSurfaceVariant else MaterialR.attr.colorError,
+                if (installed) MaterialR.attr.colorOnSurfaceVariant else androidx.appcompat.R.attr.colorError,
             ),
         )
         val toggle = MaterialSwitch(this)
