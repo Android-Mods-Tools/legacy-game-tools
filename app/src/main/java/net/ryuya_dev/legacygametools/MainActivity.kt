@@ -7,9 +7,11 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager.NameNotFoundException
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.widget.CompoundButton
 import android.widget.CompoundButton.OnCheckedChangeListener
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.ScrollView
@@ -59,7 +61,8 @@ class MainActivity : AppCompatActivity() {
         root.addView(scroll, LayoutParams(-1, 0, 1f))
         val page = column()
         page.setPadding(dp(20f), dp(12f), dp(20f), dp(24f))
-        scroll.addView(page)
+        val contentWidth = if (resources.configuration.screenWidthDp >= 680) dp(640f) else -1
+        scroll.addView(page, FrameLayout.LayoutParams(contentWidth, -2, Gravity.CENTER_HORIZONTAL))
         page.addView(
             styled(
                 text(getString(R.string.heading), true),
@@ -69,8 +72,10 @@ class MainActivity : AppCompatActivity() {
         )
         page.addView(text(getString(R.string.setup), false))
         for (game in Games.PACKAGES) addGame(page, game)
-        val about = card(page)
-        about.addView(text(getString(R.string.about), true))
+        val about = column()
+        page.addView(about, LayoutParams(-1, -2).apply { topMargin = dp(20f) })
+        about.addView(styled(text(getString(R.string.about), true),
+            MaterialR.style.TextAppearance_Material3_TitleMedium, androidx.appcompat.R.attr.colorPrimary))
         about.addView(text(getString(R.string.scope_note), false))
         val source = button(getString(R.string.source))
         source.setOnClickListener(
@@ -115,9 +120,19 @@ class MainActivity : AppCompatActivity() {
             styled(
                 text(version, false),
                 MaterialR.style.TextAppearance_Material3_LabelLarge,
-                if (installed) MaterialR.attr.colorOnSurfaceVariant else androidx.appcompat.R.attr.colorError,
+                if (installed) androidx.appcompat.R.attr.colorPrimary else MaterialR.attr.colorOnSurfaceVariant,
             ),
         )
+        val status =
+            styled(
+                text("", false),
+                MaterialR.style.TextAppearance_Material3_BodyMedium,
+                MaterialR.attr.colorOnSurface,
+            )
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE)
+        status.setPadding(0, dp(2f), 0, dp(6f))
+        statuses.put(game, status)
+        card.addView(status)
         val toggle = MaterialSwitch(this)
         toggle.setText(R.string.compatibility)
         toggle.setMinHeight(dp(56f))
@@ -154,16 +169,6 @@ class MainActivity : AppCompatActivity() {
             card.addView(text(getString(R.string.fast_transition_note), false))
         }
         card.addView(text(getString(R.string.restart_note), false))
-        val status =
-            styled(
-                text("", false),
-                MaterialR.style.TextAppearance_Material3_BodyLarge,
-                MaterialR.attr.colorOnSurface,
-            )
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE)
-        status.setPadding(0, dp(8f), 0, dp(4f))
-        statuses.put(game, status)
-        card.addView(status)
         val open = button(getString(R.string.open_game))
         open.setEnabled(installed)
         open.setOnClickListener(
@@ -267,8 +272,9 @@ class MainActivity : AppCompatActivity() {
     private fun card(page: LinearLayout): LinearLayout {
         val card = MaterialCardView(this)
         card.setRadius(dp(24f).toFloat())
-        card.setStrokeWidth(dp(1f))
-        card.setStrokeColor(MaterialColors.getColor(card, MaterialR.attr.colorOutlineVariant))
+        card.strokeWidth = 0
+        card.cardElevation = 0f
+        card.setCardBackgroundColor(MaterialColors.getColor(card, MaterialR.attr.colorSurfaceContainerLow))
         val layout = LayoutParams(-1, -2)
         layout.topMargin = dp(16f)
         page.addView(card, layout)
