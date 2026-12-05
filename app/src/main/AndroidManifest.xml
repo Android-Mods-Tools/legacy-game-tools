@@ -4,6 +4,8 @@
         <package android:name="com.sega.pjsekai.re"/>
     </queries>
     <application android:name=".ModuleApplication" android:label="@string/app_name" android:description="@string/description" android:theme="@style/Theme.LegacyGameTools" android:icon="@drawable/ic_launcher" android:allowBackup="false" android:supportsRtl="true">
+
+        <activity android:name=".LicensesActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

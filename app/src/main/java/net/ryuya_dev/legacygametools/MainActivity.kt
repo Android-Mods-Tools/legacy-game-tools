@@ -1,7 +1,6 @@
 package net.ryuya_dev.legacygametools
 
 import android.content.Context
-import android.content.DialogInterface
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager.NameNotFoundException
@@ -26,12 +25,8 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textview.MaterialTextView
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.nio.charset.StandardCharsets
 import java.util.HashMap
 
 /* Each supported game gets an installed-version summary, toggle, and launch action. */
@@ -91,7 +86,7 @@ class MainActivity : AppCompatActivity() {
         about.addView(source, buttonSize())
         val licenses = button(getString(R.string.licenses))
         licenses.setOnClickListener(
-            android.view.View.OnClickListener { view: View -> showLicenses() },
+            android.view.View.OnClickListener { startActivity(Intent(this, LicensesActivity::class.java)) },
         )
         about.addView(licenses, buttonSize())
     }
@@ -216,58 +211,6 @@ class MainActivity : AppCompatActivity() {
                 else getString(R.string.last_status, getString(label)),
             )
         }
-    }
-
-    private fun showLicenses() {
-        val components =
-            arrayOf<String>(
-                "Legacy Game Tools · MIT",
-                "AndroidX / Material · Apache 2.0",
-                "libxposed API · Apache 2.0",
-                "LLVM libc++ · Apache 2.0 with LLVM exceptions",
-            )
-        val files =
-            arrayOf<String>(
-                "APP_LICENSE.txt",
-                "THIRD_PARTY_NOTICES.txt",
-                "Apache-2.0.txt",
-                "LIBCXX-NOTICE.txt",
-            )
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.licenses)
-            .setItems(
-                components,
-                android.content.DialogInterface.OnClickListener {
-                    dialog: DialogInterface?,
-                    index: Int ->
-                    try {
-                        getAssets().open(files[index]).use { input ->
-                            val output = ByteArrayOutputStream()
-                            val buffer = ByteArray(8192)
-                            var count: Int
-                            while ((input.read(buffer).also { count = it }) != -1) {
-                                output.write(buffer, 0, count)
-                            }
-                            val content =
-                                text(output.toString(StandardCharsets.UTF_8.name()), false)
-                            content.setTextIsSelectable(true)
-                            content.setLineSpacing(dp(4f).toFloat(), 1f)
-                            content.setPadding(dp(24f), dp(12f), dp(24f), dp(12f))
-                            val scroll = ScrollView(this)
-                            scroll.addView(content)
-                            MaterialAlertDialogBuilder(this)
-                                .setTitle(components[index])
-                                .setView(scroll)
-                                .setPositiveButton(R.string.close, null)
-                                .show()
-                        }
-                    } catch (error: IOException) {
-                        throw IllegalStateException("Bundled license missing", error)
-                    }
-                },
-            )
-            .setNegativeButton(R.string.close, null)
-            .show()
     }
 
     private fun card(page: LinearLayout): LinearLayout {
