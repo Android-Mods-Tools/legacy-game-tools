@@ -7,6 +7,7 @@
     <string name="restart_note">変更はゲームのプロセスを起動し直すと反映されます。</string>
     <string name="open_game">ゲームを開く</string>
     <string name="not_installed">未インストール</string>
+    <string name="not_installed_preconfigure">事前に設定できます。ゲームのインストール後、次の起動から適用されます。</string>
     <string name="not_run">まだ確認していません</string>
     <string name="active">互換修正が有効</string>
     <string name="last_status">前回の起動：%1$s</string>

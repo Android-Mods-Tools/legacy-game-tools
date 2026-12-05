@@ -138,6 +138,7 @@ class MainActivity : AppCompatActivity() {
             },
         )
         card.addView(toggle)
+        if (!installed) card.addView(text(getString(R.string.not_installed_preconfigure), false))
         if (Games.SEKAI == game) {
             val life = MaterialSwitch(this)
             life.setText(R.string.prevent_life_loss)

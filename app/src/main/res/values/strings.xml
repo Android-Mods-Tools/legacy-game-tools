@@ -7,6 +7,7 @@
     <string name="restart_note">Changes apply the next time the game process starts.</string>
     <string name="open_game">Open game</string>
     <string name="not_installed">Not installed</string>
+    <string name="not_installed_preconfigure">You can set this now. The fix will apply after the game is installed and started.</string>
     <string name="not_run">Not checked yet</string>
     <string name="active">Compatibility enabled</string>
     <string name="last_status">Last launch: %1$s</string>
