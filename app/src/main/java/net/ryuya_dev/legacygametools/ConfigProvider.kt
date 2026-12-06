@@ -22,6 +22,24 @@ class ConfigProvider : ContentProvider() {
         if (callers == null || !Arrays.asList<String?>(*callers).contains(game))
             throw SecurityException("Target game required")
         val preferences = requireNotNull(context).getSharedPreferences("settings", 0)
+        if (DexFeatureCache.METHOD_READ == method) {
+            val cacheKey = extras?.getString(DexFeatureCache.KEY_CACHE_KEY).orEmpty()
+            return if (cacheKey.isNotEmpty()) {
+                DexFeatureCache.readFromStore(requireNotNull(context), cacheKey)
+            } else {
+                Bundle()
+            }
+        }
+        if (DexFeatureCache.METHOD_WRITE == method && extras != null) {
+            val cacheKey = extras.getString(DexFeatureCache.KEY_CACHE_KEY).orEmpty()
+            val state = extras.getString(DexFeatureCache.KEY_STATE).orEmpty()
+            val keys = extras.getStringArrayList(DexFeatureCache.KEY_KEYS).orEmpty()
+            val values = extras.getStringArrayList(DexFeatureCache.KEY_VALUES).orEmpty()
+            if (cacheKey.isNotEmpty() && state.isNotEmpty()) {
+                DexFeatureCache.writeToStore(requireNotNull(context), cacheKey, state, keys, values)
+            }
+            return Bundle()
+        }
         val result = Bundle()
         if ("read" == method) {
             result.putBoolean("enabled", preferences.getBoolean(game, true))

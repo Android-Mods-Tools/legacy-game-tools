@@ -28,6 +28,7 @@ class HookEntry : XposedModule() {
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         processName = param.processName
+        DexFeatureCache.configureModule(moduleApplicationInfo)
     }
 
     override fun onPackageReady(param: PackageReadyParam) {
@@ -137,8 +138,9 @@ class HookEntry : XposedModule() {
     private fun installFocusHook(current: Host) {
         if (!current.sekaiBpm) return
         val primitive = Boolean::class.javaPrimitiveType
-        val unity = current.gameLoader.loadClass("com.unity3d.player.UnityPlayer")
-        val focus = unity.getDeclaredMethod("windowFocusChanged", primitive)
+        val dex = GameDexResolvers.resolveUnityFocus(current.context)
+        val unity = current.gameLoader.loadClass(dex?.unityPlayerClass ?: "com.unity3d.player.UnityPlayer")
+        val focus = unity.getDeclaredMethod(dex?.focusMethodName ?: "windowFocusChanged", primitive)
         val setFocus = current.bindings.getMethod("setSekaiFocused", primitive)
         hook(focus).setId("legacy-game-window-focus").intercept { chain ->
             setFocus.invoke(null, chain.args[0] as Boolean)
