@@ -23,8 +23,8 @@ android {
         applicationId = "net.ryuya_dev.legacygametools"
         minSdk = 36
         targetSdk = 37
-        versionCode = 23
-        versionName = "0.2.12"
+        versionCode = 24
+        versionName = "0.2.13"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
     }
@@ -40,7 +40,9 @@ android {
     buildTypes {
         release {
             isDebuggable = false
-            isMinifyEnabled = false
+            // 未到達のライブラリコードのみ除去し、Vectorスコープ内プロセスごとのDEX展開メモリを削減する。
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("distribution")
         }
     }
