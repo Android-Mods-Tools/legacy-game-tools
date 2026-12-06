@@ -92,12 +92,20 @@ class HookEntry : XposedModule() {
     private fun configureAtStartup(context: Context, gameLoader: ClassLoader) {
         try {
             val game = context.packageName
+            if (!CrashGuard.beginAttempt(context)) {
+                report(context, "disabled")
+                return
+            }
             val settings = context.contentResolver.call(ConfigProvider.URI, "read", game, null)
             val enabled = settings?.getBoolean("enabled") == true
+            if (!enabled) {
+                CrashGuard.markHealthy(context)
+            }
             val info = moduleApplicationInfo
             val path = File(info.nativeLibraryDir, LIBRARY)
             val libraries = if (path.isFile) info.nativeLibraryDir else "${info.sourceDir}!/lib/arm64-v8a"
             val loader = PathClassLoader(info.sourceDir, libraries, ClassLoader.getSystemClassLoader())
+            // Sekai のネイティブ IL2CPP オフセットはバイナリ検証済みの 1.0.0 (200005) 専用のため安全ガードを維持する。
             val bpm = if (enabled && game == Games.SEKAI) {
                 @Suppress("DEPRECATION")
                 val version = context.packageManager.getPackageInfo(game, 0)
@@ -126,6 +134,7 @@ class HookEntry : XposedModule() {
             }
             host = current
             main.postDelayed({
+                CrashGuard.markHealthy(context)
                 runCatching { report(context, current.bindings.getMethod("nativeStatus").invoke(null) as? String) }
             }, 1500)
             Log.i(TAG, "$game compatibility=$enabled")
