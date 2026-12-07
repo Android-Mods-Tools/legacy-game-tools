@@ -22,17 +22,24 @@ internal object CrashGuard {
         val hostSignature: String = "",
         val strikes: Int = 0,
         val disabled: Boolean = false,
+        val resetEpoch: Long = 0L,
     )
 
     internal fun evaluateBegin(
         current: State,
         moduleVersion: Int,
         hostSignature: String,
+        resetEpoch: Long = 0L,
     ): Pair<Boolean, State> {
         val versionChanged = current.moduleVersion != moduleVersion ||
             current.hostSignature != hostSignature
-        val base = if (versionChanged) {
-            State(moduleVersion = moduleVersion, hostSignature = hostSignature)
+        val epochReset = resetEpoch > 0L && current.resetEpoch != resetEpoch
+        val base = if (versionChanged || epochReset) {
+            State(
+                moduleVersion = moduleVersion,
+                hostSignature = hostSignature,
+                resetEpoch = resetEpoch,
+            )
         } else {
             current
         }
@@ -45,17 +52,20 @@ internal object CrashGuard {
             hostSignature = hostSignature,
             strikes = nextStrikes,
             disabled = nextStrikes >= MAX_STRIKES,
+            resetEpoch = if (resetEpoch > 0L) resetEpoch else base.resetEpoch,
         )
     }
 
     internal fun evaluateHealthy(
         moduleVersion: Int,
         hostSignature: String,
+        resetEpoch: Long = 0L,
     ): State = State(
         moduleVersion = moduleVersion,
         hostSignature = hostSignature,
         strikes = 0,
         disabled = false,
+        resetEpoch = resetEpoch,
     )
 
     fun hostSignature(context: Context): String {
@@ -71,11 +81,12 @@ internal object CrashGuard {
     fun beginAttempt(
         context: Context,
         moduleVersion: Int = BuildConfig.VERSION_CODE,
+        resetEpoch: Long = 0L,
     ): Boolean {
         val file = File(context.filesDir, FILE_NAME)
         val signature = hostSignature(context)
         val current = readState(file)
-        val (allowed, next) = evaluateBegin(current, moduleVersion, signature)
+        val (allowed, next) = evaluateBegin(current, moduleVersion, signature, resetEpoch)
         if (!allowed) {
             Log.w(TAG, "CRASH_GUARD_BLOCKED package=${context.packageName} module=$moduleVersion strikes=${current.strikes}")
             return false
@@ -88,10 +99,12 @@ internal object CrashGuard {
     fun markHealthy(
         context: Context,
         moduleVersion: Int = BuildConfig.VERSION_CODE,
+        resetEpoch: Long = 0L,
     ) {
         val file = File(context.filesDir, FILE_NAME)
         val signature = hostSignature(context)
-        writeState(file, evaluateHealthy(moduleVersion, signature))
+        val effectiveEpoch = if (resetEpoch > 0L) resetEpoch else readState(file).resetEpoch
+        writeState(file, evaluateHealthy(moduleVersion, signature, effectiveEpoch))
     }
 
     internal fun readState(file: File): State = runCatching {
@@ -103,6 +116,7 @@ internal object CrashGuard {
             hostSignature = props.getProperty("hostSignature", ""),
             strikes = props.getProperty("strikes", "0").toIntOrNull() ?: 0,
             disabled = props.getProperty("disabled", "false").toBoolean(),
+            resetEpoch = props.getProperty("resetEpoch", "0").toLongOrNull() ?: 0L,
         )
     }.getOrDefault(State())
 
@@ -115,6 +129,7 @@ internal object CrashGuard {
                 setProperty("hostSignature", state.hostSignature)
                 setProperty("strikes", state.strikes.toString())
                 setProperty("disabled", state.disabled.toString())
+                setProperty("resetEpoch", state.resetEpoch.toString())
             }
             val temp = File(file.parentFile, "${file.name}.tmp")
             FileOutputStream(temp).use { props.store(it, "LegacyGameTools CrashGuard") }

@@ -25,4 +25,9 @@
     <string name="title_tap">タップでタイトルコールをスキップ</string>
     <string name="fast_transition">ライブ開始の白い遷移を短縮</string>
     <string name="fast_transition_note">白い遷移演出を短縮します。データ読み込み・音声準備・曲の同期に必要な待機は維持します。</string>
+    <string name="crash_guard_blocked">クラッシュ保護により一時停止中</string>
+    <string name="crash_guard_reset">クラッシュ保護を解除</string>
+    <string name="crash_guard_reset_confirm">%1$s のクラッシュ保護を解除し、次回起動時に互換フックを再有効化しますか？</string>
+    <string name="crash_guard_reset_action">解除する</string>
+    <string name="crash_guard_reset_done">クラッシュ保護を解除しました。ゲームを再起動すると再有効化されます。</string>
 </resources>

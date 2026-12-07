@@ -25,7 +25,9 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textview.MaterialTextView
 import java.util.HashMap
 
@@ -174,6 +176,25 @@ class MainActivity : AppCompatActivity() {
             },
         )
         card.addView(open, buttonSize())
+        val resetGuard = outlinedButton(getString(R.string.crash_guard_reset))
+        resetGuard.setOnClickListener { view: View ->
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.crash_guard_reset)
+                .setMessage(getString(R.string.crash_guard_reset_confirm, label))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.crash_guard_reset_action) { _, _ ->
+                    val key = "$game.${ConfigProvider.GUARD_RESET_EPOCH}"
+                    val nextEpoch = maxOf(System.currentTimeMillis(), preferences.getLong(key, 0L) + 1L)
+                    preferences.edit()
+                        .putLong(key, nextEpoch)
+                        .putString("$game.status", "not_run")
+                        .apply()
+                    refreshStatuses()
+                    Snackbar.make(view, R.string.crash_guard_reset_done, Snackbar.LENGTH_LONG).show()
+                }
+                .show()
+        }
+        card.addView(resetGuard, buttonSize())
     }
 
     private fun addSekaiOption(card: LinearLayout, key: String?, label: Int, enabled: Boolean) {
@@ -193,12 +214,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshStatuses()
+    }
+
+    private fun refreshStatuses() {
         statuses.forEach { (game: String, view: MaterialTextView) ->
             val status = preferences.getString(game + ".status", "not_run")
             val label: Int =
                 when (status) {
                     "active" -> R.string.active
                     "disabled" -> R.string.disabled
+                    "crash_guard" -> R.string.crash_guard_blocked
                     "unsupported_engine",
                     "signature_mismatch" -> R.string.unsupported
                     "ready",
@@ -262,6 +288,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun button(title: String?): MaterialButton {
         val result = MaterialButton(this)
+        result.setText(title)
+        result.setMinHeight(dp(48f))
+        result.setMinimumHeight(dp(48f))
+        return result
+    }
+
+    private fun outlinedButton(title: String?): MaterialButton {
+        val result = MaterialButton(this, null, MaterialR.attr.materialButtonOutlinedStyle)
         result.setText(title)
         result.setMinHeight(dp(48f))
         result.setMinimumHeight(dp(48f))

@@ -43,6 +43,17 @@ class CrashGuardTest {
         )
         assertTrue(afterHostChange)
         assertEquals(1, hostChanged.strikes)
+
+        val (afterEpochReset, epochResetState) = CrashGuard.evaluateBegin(
+            blockedState,
+            moduleVersion = 26,
+            hostSignature = "fp1|com.sega.pjsekai.re|200005",
+            resetEpoch = 1796650000000L,
+        )
+        assertTrue(afterEpochReset)
+        assertEquals(1, epochResetState.strikes)
+        assertEquals(1796650000000L, epochResetState.resetEpoch)
+        assertFalse(epochResetState.disabled)
     }
 
     @Test

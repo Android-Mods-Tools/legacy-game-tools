@@ -43,6 +43,10 @@ class ConfigProvider : ContentProvider() {
         val result = Bundle()
         if ("read" == method) {
             result.putBoolean("enabled", preferences.getBoolean(game, true))
+            result.putLong(
+                GUARD_RESET_EPOCH,
+                preferences.getLong("$game.$GUARD_RESET_EPOCH", 0L),
+            )
             result.putBoolean(
                 "prevent_life_loss",
                 Games.SEKAI == game && preferences.getBoolean("sekai.prevent_life_loss", true),
@@ -63,6 +67,7 @@ class ConfigProvider : ContentProvider() {
                         "ready",
                         "waiting",
                         "disabled",
+                        "crash_guard",
                         "unsupported_engine",
                         "signature_mismatch",
                         "hook_failed",
@@ -113,6 +118,7 @@ class ConfigProvider : ContentProvider() {
 
     companion object {
         const val AUTHORITY: String = "net.ryuya_dev.legacygametools.config"
+        const val GUARD_RESET_EPOCH: String = "guard_reset_epoch"
         @JvmField val URI: Uri = Uri.parse("content://" + ConfigProvider.AUTHORITY)
     }
 }

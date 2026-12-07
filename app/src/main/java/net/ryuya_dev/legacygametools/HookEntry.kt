@@ -92,14 +92,17 @@ class HookEntry : XposedModule() {
     private fun configureAtStartup(context: Context, gameLoader: ClassLoader) {
         try {
             val game = context.packageName
-            if (!CrashGuard.beginAttempt(context)) {
-                report(context, "disabled")
+            val settings = runCatching {
+                context.contentResolver.call(ConfigProvider.URI, "read", game, null)
+            }.getOrNull()
+            val resetEpoch = settings?.getLong(ConfigProvider.GUARD_RESET_EPOCH, 0L) ?: 0L
+            if (!CrashGuard.beginAttempt(context, resetEpoch = resetEpoch)) {
+                report(context, "crash_guard")
                 return
             }
-            val settings = context.contentResolver.call(ConfigProvider.URI, "read", game, null)
             val enabled = settings?.getBoolean("enabled") == true
             if (!enabled) {
-                CrashGuard.markHealthy(context)
+                CrashGuard.markHealthy(context, resetEpoch = resetEpoch)
             }
             val info = moduleApplicationInfo
             val path = File(info.nativeLibraryDir, LIBRARY)
@@ -134,7 +137,7 @@ class HookEntry : XposedModule() {
             }
             host = current
             main.postDelayed({
-                CrashGuard.markHealthy(context)
+                CrashGuard.markHealthy(context, resetEpoch = resetEpoch)
                 runCatching { report(context, current.bindings.getMethod("nativeStatus").invoke(null) as? String) }
             }, 1500)
             Log.i(TAG, "$game compatibility=$enabled")

@@ -25,4 +25,9 @@
     <string name="title_tap">Tap to skip the title call</string>
     <string name="fast_transition">Shorten live loading transitions</string>
     <string name="fast_transition_note">Shortens the white transition animation. Asset loading, audio readiness and song timing are preserved.</string>
+    <string name="crash_guard_blocked">Paused by crash protection</string>
+    <string name="crash_guard_reset">Reset crash protection</string>
+    <string name="crash_guard_reset_confirm">Clear crash protection for %1$s and re-enable compatibility hooks on next launch?</string>
+    <string name="crash_guard_reset_action">Reset</string>
+    <string name="crash_guard_reset_done">Crash protection reset. Launch the game again to re-enable hooks.</string>
 </resources>
