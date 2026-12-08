@@ -9,7 +9,7 @@ import android.os.Bundle
 import java.util.Arrays
 import kotlin.jvm.JvmField
 
-/* Target games may read their own toggle and report status; only this app can edit settings. */
+/** 対象ゲームが自身の設定参照・状態報告・DexKit キャッシュ読み書きを行う ContentProvider。 */
 class ConfigProvider : ContentProvider() {
     override fun onCreate(): Boolean {
         return true
@@ -17,15 +17,17 @@ class ConfigProvider : ContentProvider() {
 
     override fun call(method: String, game: String?, extras: Bundle?): Bundle {
         require(Games.supported(game)) { "Unknown game" }
-        val callers =
-            requireNotNull(context).getPackageManager().getPackagesForUid(Binder.getCallingUid())
-        if (callers == null || !Arrays.asList<String?>(*callers).contains(game))
+        val targetGame = requireNotNull(game)
+        val appContext = requireNotNull(context)
+        val callers = appContext.packageManager.getPackagesForUid(Binder.getCallingUid())
+        if (callers == null || !Arrays.asList<String?>(*callers).contains(targetGame)) {
             throw SecurityException("Target game required")
-        val preferences = requireNotNull(context).getSharedPreferences("settings", 0)
+        }
+        val preferences = appContext.getSharedPreferences("settings", 0)
         if (DexFeatureCache.METHOD_READ == method) {
             val cacheKey = extras?.getString(DexFeatureCache.KEY_CACHE_KEY).orEmpty()
-            return if (cacheKey.isNotEmpty()) {
-                DexFeatureCache.readFromStore(requireNotNull(context), cacheKey)
+            return if (DexFeatureCache.isValidReadKey(targetGame, cacheKey)) {
+                DexFeatureCache.readFromStore(appContext, cacheKey)
             } else {
                 Bundle()
             }
@@ -35,34 +37,34 @@ class ConfigProvider : ContentProvider() {
             val state = extras.getString(DexFeatureCache.KEY_STATE).orEmpty()
             val keys = extras.getStringArrayList(DexFeatureCache.KEY_KEYS).orEmpty()
             val values = extras.getStringArrayList(DexFeatureCache.KEY_VALUES).orEmpty()
-            if (cacheKey.isNotEmpty() && state.isNotEmpty()) {
-                DexFeatureCache.writeToStore(requireNotNull(context), cacheKey, state, keys, values)
+            if (DexFeatureCache.isValidWritePayload(targetGame, cacheKey, state, keys, values)) {
+                DexFeatureCache.writeToStore(appContext, cacheKey, state, keys, values)
             }
             return Bundle()
         }
         val result = Bundle()
         if ("read" == method) {
-            result.putBoolean("enabled", preferences.getBoolean(game, true))
+            result.putBoolean("enabled", preferences.getBoolean(targetGame, true))
             result.putLong(
                 GUARD_RESET_EPOCH,
-                preferences.getLong("$game.$GUARD_RESET_EPOCH", 0L),
+                preferences.getLong("$targetGame.$GUARD_RESET_EPOCH", 0L),
             )
             result.putBoolean(
                 "prevent_life_loss",
-                Games.SEKAI == game && preferences.getBoolean("sekai.prevent_life_loss", true),
+                Games.SEKAI == targetGame && preferences.getBoolean("sekai.prevent_life_loss", true),
             )
             result.putBoolean(
                 "title_tap",
-                Games.SEKAI == game && preferences.getBoolean("sekai.title_tap", true),
+                Games.SEKAI == targetGame && preferences.getBoolean("sekai.title_tap", true),
             )
             result.putBoolean(
                 "fast_transition",
-                Games.SEKAI == game && preferences.getBoolean("sekai.fast_transition", true),
+                Games.SEKAI == targetGame && preferences.getBoolean("sekai.fast_transition", true),
             )
         } else if ("report" == method && extras != null) {
             var state = extras.getString("status", "unknown")
             if (
-                !java.util.Arrays.asList<String?>(
+                !Arrays.asList<String?>(
                         "active",
                         "ready",
                         "waiting",
@@ -74,14 +76,17 @@ class ConfigProvider : ContentProvider() {
                         "load_failed",
                     )
                     .contains(state)
-            )
+            ) {
                 state = "unknown"
+            }
             preferences
                 .edit()
-                .putString(game + ".status", state)
-                .putLong(game + ".updated", System.currentTimeMillis())
+                .putString("$targetGame.status", state)
+                .putLong("$targetGame.updated", System.currentTimeMillis())
                 .apply()
-        } else throw IllegalArgumentException("Unknown operation")
+        } else {
+            throw IllegalArgumentException("Unknown operation")
+        }
         return result
     }
 
@@ -119,6 +124,6 @@ class ConfigProvider : ContentProvider() {
     companion object {
         const val AUTHORITY: String = "net.ryuya_dev.legacygametools.config"
         const val GUARD_RESET_EPOCH: String = "guard_reset_epoch"
-        @JvmField val URI: Uri = Uri.parse("content://" + ConfigProvider.AUTHORITY)
+        @JvmField val URI: Uri = Uri.parse("content://" + AUTHORITY)
     }
 }

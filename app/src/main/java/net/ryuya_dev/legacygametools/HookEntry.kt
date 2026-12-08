@@ -9,7 +9,7 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import dalvik.system.PathClassLoader
-import net.ryuya_dev.legacygametools.startup.FirstUnlockGate
+import io.github.libxposed.api.XposedInterface.HookHandle
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
@@ -17,14 +17,20 @@ import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipFile
+import net.ryuya_dev.legacygametools.startup.FirstUnlockGate
 
-/** Starts the JNI bridge once, then allows Java-only updates around the live native library. */
+/** JNI ブリッジを一度だけ起動し、稼働中のネイティブライブラリ上で Java 側のホットリロードを可能にするエントリ。 */
 class HookEntry : XposedModule() {
     private var processName: String? = null
     private val firstUnlock = FirstUnlockGate()
     private val main = Handler(Looper.getMainLooper())
+    private val dexWorker = BackgroundExecutors.serial("LegacyGameTools-Dex", daemon = true)
+    private val reloadGeneration = AtomicInteger(0)
     @Volatile private var host: Host? = null
+    @Volatile private var focusHookTarget: Pair<String, String>? = null
+    @Volatile private var focusHookHandle: HookHandle? = null
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         processName = param.processName
@@ -59,6 +65,8 @@ class HookEntry : XposedModule() {
             return false
         }
         return MainThreadReload.run(main) {
+            // ホットリロード前に遅延タイマーおよび進行中のバックグラウンド DexKit 探索世代を無効化する
+            reloadGeneration.incrementAndGet()
             param.setSavedInstanceState(arrayOf(current.context, current.gameLoader,
                 current.nativeLoader, current.nativeDigest, current.sekaiBpm))
             main.removeCallbacksAndMessages(null)
@@ -74,11 +82,13 @@ class HookEntry : XposedModule() {
         val digest = requireNotNull(state.getOrNull(3) as? String)
         val bpm = requireNotNull(state.getOrNull(4) as? Boolean)
         check(context.packageName == param.processName && Games.supported(context.packageName))
-        // The native library remains mapped by its independent loader.
+        // ネイティブライブラリは独立ローダーにマップされたまま維持される
         check(nativeDigest(moduleApplicationInfo) == digest)
         onModuleLoaded(param)
         val current = Host(context, gameLoader, nativeLoader, digest, bpm)
         host = current
+        focusHookTarget = null
+        focusHookHandle = null
         check(MainThreadReload.run(main) {
             installFocusHook(current)
             param.oldHookHandles.forEach { it.unhook() }
@@ -101,14 +111,11 @@ class HookEntry : XposedModule() {
                 return
             }
             val enabled = settings?.getBoolean("enabled") == true
-            if (!enabled) {
-                CrashGuard.markHealthy(context, resetEpoch = resetEpoch)
-            }
             val info = moduleApplicationInfo
             val path = File(info.nativeLibraryDir, LIBRARY)
             val libraries = if (path.isFile) info.nativeLibraryDir else "${info.sourceDir}!/lib/arm64-v8a"
             val loader = PathClassLoader(info.sourceDir, libraries, ClassLoader.getSystemClassLoader())
-            // Sekai のネイティブ IL2CPP オフセットはバイナリ検証済みの 1.0.0 (200005) 専用のため安全ガードを維持する。
+            // Sekai のネイティブ IL2CPP オフセットはバイナリ検証済みの 1.0.0 (200005) 専用のため安全ガードを維持する
             val bpm = if (enabled && game == Games.SEKAI) {
                 @Suppress("DEPRECATION")
                 val version = context.packageManager.getPackageInfo(game, 0)
@@ -136,10 +143,22 @@ class HookEntry : XposedModule() {
                 }
             }
             host = current
-            main.postDelayed({
+            if (!enabled) {
+                // オフ時でもネイティブロードおよび configure(false) の成功後にのみ markHealthy を記録する
                 CrashGuard.markHealthy(context, resetEpoch = resetEpoch)
-                runCatching { report(context, current.bindings.getMethod("nativeStatus").invoke(null) as? String) }
-            }, 1500)
+                main.postDelayed({
+                    runCatching { report(context, current.bindings.getMethod("nativeStatus").invoke(null) as? String) }
+                }, STATUS_REPORT_DELAY_MS)
+            } else {
+                // UI 向け状態報告は速やかに行い、CrashGuard の正常確定は十分な稼働安定待機後に実行する
+                main.postDelayed({
+                    runCatching { report(context, current.bindings.getMethod("nativeStatus").invoke(null) as? String) }
+                }, STATUS_REPORT_DELAY_MS)
+                main.postDelayed({
+                    CrashGuard.markHealthy(context, resetEpoch = resetEpoch)
+                    runCatching { report(context, current.bindings.getMethod("nativeStatus").invoke(null) as? String) }
+                }, HEALTHY_DELAY_MS)
+            }
             Log.i(TAG, "$game compatibility=$enabled")
         } catch (error: Throwable) {
             log(Log.ERROR, TAG, "Could not initialize compatibility", error)
@@ -147,17 +166,61 @@ class HookEntry : XposedModule() {
         }
     }
 
+    /**
+     * UnityPlayer のフォーカス通知フックを登録する。
+     * キャッシュヒット時は即座に登録し、キャッシュミス時はメインスレッドで DexKit を走らせず、
+     * 標準フォールバックを試行しつつバックグラウンドワーカーで解析・キャッシュ保存を行う。
+     */
     private fun installFocusHook(current: Host) {
         if (!current.sekaiBpm) return
+        when (val cached = GameDexResolvers.lookupUnityFocusCached(current.context)) {
+            is GameDexResolvers.CachedFocusResult.Ready -> {
+                applyFocusHook(current, cached.bindings.unityPlayerClass, cached.bindings.focusMethodName)
+            }
+            GameDexResolvers.CachedFocusResult.Missing -> {
+                runCatching {
+                    applyFocusHook(current, DEFAULT_UNITY_PLAYER_CLASS, DEFAULT_FOCUS_METHOD)
+                }.onFailure { error ->
+                    log(Log.WARN, TAG, "Default Unity focus hook unavailable", error)
+                }
+            }
+            GameDexResolvers.CachedFocusResult.Miss -> {
+                // キャッシュミス時は初回フォールバックを試し、DexKit 解析はバックグラウンドスレッドへ逃がす
+                runCatching {
+                    applyFocusHook(current, DEFAULT_UNITY_PLAYER_CLASS, DEFAULT_FOCUS_METHOD)
+                }.onFailure { error ->
+                    log(Log.WARN, TAG, "Deferred Unity focus hook until background DexKit scan", error)
+                }
+                val expectedGen = reloadGeneration.get()
+                dexWorker.execute {
+                    if (reloadGeneration.get() != expectedGen) return@execute
+                    val resolved = GameDexResolvers.resolveUnityFocus(current.context) ?: return@execute
+                    if (reloadGeneration.get() != expectedGen) return@execute
+                    val discoveredTarget = resolved.unityPlayerClass to resolved.focusMethodName
+                    if (focusHookTarget == discoveredTarget) return@execute
+                    runCatching {
+                        val previousHandle = focusHookHandle
+                        applyFocusHook(current, resolved.unityPlayerClass, resolved.focusMethodName)
+                        previousHandle?.unhook()
+                    }.onFailure { error ->
+                        log(Log.WARN, TAG, "Background Unity focus hook failed", error)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyFocusHook(current: Host, className: String, methodName: String) {
         val primitive = Boolean::class.javaPrimitiveType
-        val dex = GameDexResolvers.resolveUnityFocus(current.context)
-        val unity = current.gameLoader.loadClass(dex?.unityPlayerClass ?: "com.unity3d.player.UnityPlayer")
-        val focus = unity.getDeclaredMethod(dex?.focusMethodName ?: "windowFocusChanged", primitive)
+        val unity = current.gameLoader.loadClass(className)
+        val focus = unity.getDeclaredMethod(methodName, primitive)
         val setFocus = current.bindings.getMethod("setSekaiFocused", primitive)
-        hook(focus).setId("legacy-game-window-focus").intercept { chain ->
+        val handle = hook(focus).setId("legacy-game-window-focus").intercept { chain ->
             setFocus.invoke(null, chain.args[0] as Boolean)
             chain.proceed()
         }
+        focusHookTarget = className to methodName
+        focusHookHandle = handle
     }
 
     private class Host(
@@ -173,6 +236,10 @@ class HookEntry : XposedModule() {
     private companion object {
         const val TAG = "LegacyGameTools"
         const val LIBRARY = "liblegacycompat.so"
+        const val STATUS_REPORT_DELAY_MS = 1_500L
+        const val HEALTHY_DELAY_MS = 15_000L
+        const val DEFAULT_UNITY_PLAYER_CLASS = "com.unity3d.player.UnityPlayer"
+        const val DEFAULT_FOCUS_METHOD = "windowFocusChanged"
 
         fun nativeDigest(info: ApplicationInfo): String = ZipFile(info.sourceDir).use { apk ->
             val entry = requireNotNull(apk.getEntry("lib/arm64-v8a/$LIBRARY"))
