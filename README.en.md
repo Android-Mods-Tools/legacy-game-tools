@@ -40,9 +40,12 @@ Physical testing on Android 17 / Galaxy S26 Ultra reached D4U's network-wait scr
 
 Version 0.2.0-rc1 adds compatibility for reading two-character alphanumeric BPM IDs in the supported SEKAI demo. It follows SEKAI's compatibility switch and applies on the next game start. BPM values, note timing, and audio are unchanged; other regular expressions and D4U are unaffected. Loading was verified in the supported demo, but compatibility with every chart or audio asset is not guaranteed.
 
-## Disabling and removal
+## Disabling and crash protection
 
 Disable the game's switch or the Vector module and restart the game to restore original behavior. Game data does not need to be deleted.
+
+- **Crash protection**: If repeated startup crashes (3 consecutive failures) occur, compatibility hooks are paused automatically for that game. Affected games show **Paused by crash protection** in the app, where you can select **Reset crash protection** per game to re-enable hooks on the next launch. Protection also resets automatically when the module, game, or OS build is updated.
+- **Cached target resolution**: Hook targets such as Unity window-focus handling are resolved dynamically per feature and cached persistently per APK and module version, avoiding repeated scans when unchanged.
 
 ## Distribution and licenses
 
