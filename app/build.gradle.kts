@@ -23,10 +23,19 @@ android {
         applicationId = "net.ryuya_dev.legacygametools"
         minSdk = 36
         targetSdk = 37
-        versionCode = 28
-        versionName = "0.2.17"
+        versionCode = 29
+        versionName = "0.2.18"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
+    }
+    androidResources {
+        // 対応ロケール（英語・日本語）のみ保持し依存ライブラリの不要翻訳を除外
+        localeFilters += listOf("en", "ja")
+    }
+    dependenciesInfo {
+        // Play ストア向け依存メタデータを APK / Bundle に含めない
+        includeInApk = false
+        includeInBundle = false
     }
     signingConfigs {
         if (!releaseKeys.isEmpty)
@@ -40,10 +49,34 @@ android {
     buildTypes {
         release {
             isDebuggable = false
-            // 未到達のライブラリコードのみ除去し、Vectorスコープ内プロセスごとのDEX展開メモリを削減する。
             isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            vcsInfo { include = false }
             signingConfig = signingConfigs.findByName("distribution")
+        }
+    }
+    packaging {
+        jniLibs {
+            // APK 内非圧縮 STORED 配置によりホストプロセスから直接ロード可能にする
+            useLegacyPackaging = false
+        }
+        resources {
+            // libxposed メタデータ (META-INF/xposed/**) および assets/** 以外の不要メタデータを除外
+            excludes +=
+                listOf(
+                    "DebugProbesKt.bin",
+                    "kotlin/**",
+                    "META-INF/*.version",
+                    "META-INF/androidx/**",
+                    "META-INF/services/kotlinx.*",
+                    "META-INF/LICENSE*",
+                    "META-INF/NOTICE*",
+                    "META-INF/*.kotlin_module",
+                )
         }
     }
     externalNativeBuild {
