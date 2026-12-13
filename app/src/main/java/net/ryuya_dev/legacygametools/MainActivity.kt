@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity() {
         )
         page.addView(text(getString(R.string.setup), false))
         for (game in Games.PACKAGES) addGame(page, game)
+        card(page).addView(materialYouSetting(), -1, -2)
         val about = column()
         page.addView(about, LayoutParams(-1, -2).apply { topMargin = dp(20f) })
         about.addView(styled(text(getString(R.string.about), true),
