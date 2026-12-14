@@ -1,69 +1,97 @@
 # Legacy Game Tools
 
-Installation requires Android 16 (API 36) or later on ARM64.
+**Requires** a rooted ARM64 device running Android 16 (API 36) or later and a framework that supports `Xposed API 102`, such as Vector.
 
 [日本語](README.md) · English
 
-A Vector compatibility module addressing startup crashes in old games on current Android versions.
-
-## First unlock after boot
-
-Hook initialization that needs settings or cached discovery results waits for the first user unlock after boot. A later ordinary screen lock does not repeat initialization. Existing screen-off power-saving and security behavior is preserved. Unlock delivery is event-driven, with no polling or new resident service.
+Legacy Game Tools is a compatibility module that fixes startup crashes in the D4DJ D4U and SEKAI demos on modern Android devices. You can enable the fix separately for each game. SEKAI also has options for life loss and wait times.
 
 ## Supported games
 
-| Game | Verified version | Package |
+| Game | Supported version | Package name |
 | --- | --- | --- |
 | D4DJ D4U demo | 1.2.1 / code 8 | `com.bushiroad.d4djddedition` |
 | SEKAI demo | 1.0.0 / code 200005 | `com.sega.pjsekai.re` |
 
-The module supports specific arm64 Unity-engine builds. It does not apply to unrelated apps or different engine versions merely sharing a game name.
+The startup fix applies only to the specific `arm64-v8a` Unity engine builds in these demos. It does not apply to other apps with the same name, full releases, or versions using a different engine build.
 
-## Setup
+You can save settings in Legacy Game Tools before installing a game. With the game selected in the framework, those settings apply on the first launch after installation.
 
-1. Install the signed release APK from [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases).
-2. Enable it in an Xposed API 102 framework such as Vector on a rooted device.
-3. Select the two games above as targets. SystemUI and the system framework are not required.
-4. Enable compatibility for the game in this app, close the game, and reopen it.
+## Main features
 
-Existing game APKs and saved data do not need replacement. Settings are separate per game and apply on its next process start. No device reboot is required.
+### Startup compatibility fix for both games
 
-## What is corrected
+Older versions of Unity can run out of space in their memory tracking table and crash when Android spreads allocations across a wide range of addresses. The module tracks only the addresses that do not fit in the original table. The game still allocates and frees memory itself.
 
-The module compensates for old Unity memory-tracking code that cannot handle current Android memory layouts and crashes immediately after startup. Actual allocation and deallocation remain with the game.
+### SEKAI demo options
 
-Both demos' online services have ended. This app does not restore servers or services and does not distribute game data. It does not guarantee progress beyond network waits or that the entire game is playable.
+These features require **1.0.0 / code 200005** with **Enable compatibility fix** turned on. Changes on the SEKAI card take effect the next time the game process starts.
 
-Physical testing on Android 17 / Galaxy S26 Ultra reached D4U's network-wait screen and SEKAI's post-startup notice screen. Other devices and OS versions are unverified.
+- **[Two-character alphanumeric BPM IDs](docs/sekai-bpm.md)** are supported automatically with the startup fix. The game can read IDs such as `0A` and `ZZ` without changing BPM values, note timing, or audio.
+- **Prevent life loss during lives** is on by default. It prevents life deductions while preserving miss judgments, scores, combos, and life recovery. Finishing a song and reaching the results screen remain unverified on a physical device. [Life loss implementation details](docs/sekai-life.md)
 
-## SEKAI BPM definitions
+**[Shorter waits at the title screen and live start](docs/sekai-flow.md)** are controlled by two independent switches. Both are on by default. Data loading, authentication, and synchronization between music and notes stay intact.
 
-Version 0.2.0-rc1 adds compatibility for reading two-character alphanumeric BPM IDs in the supported SEKAI demo. It follows SEKAI's compatibility switch and applies on the next game start. BPM values, note timing, and audio are unchanged; other regular expressions and D4U are unaffected. Loading was verified in the supported demo, but compatibility with every chart or audio asset is not guaranteed.
+- **Tap to skip the title call** lets you continue without waiting for the voice clip to finish. Tap while the clip is queued or playing.
+- **Shorten live loading transitions** removes the delay before the white fade, preserving the fade duration and particle effects. In solo play, once audio is ready, the module checks that both the fade and the game's own transition display have finished. It then ends the fixed six-second wait on the next frame. If it cannot confirm completion, the game waits about six seconds as usual.
 
-## Disabling and crash protection
+### App controls, appearance, and licenses
 
-Disable the game's switch or the Vector module and restart the game to restore original behavior. Game data does not need to be deleted.
+- Each game card lets you configure the game in advance and check the status of the compatibility fix on the last launch. Use **Open game** to launch an installed game.
+- Turn on **Material You (Dynamic Color)** in the Material 3 interface to match the app colors to your wallpaper. The app uses the default blue theme when the switch is off or the device does not support Dynamic Color.
+- The full-screen **Open source licenses** view lists licenses and attribution notices for the app and individual components. Search by name, license, or ID and copy the displayed license text or notice.
 
-- **Crash protection**: If repeated startup crashes (3 consecutive failures) occur, compatibility hooks are paused automatically for that game. Affected games show **Paused by crash protection** in the app, where you can select **Reset crash protection** per game to re-enable hooks on the next launch. Protection also resets automatically when the module, game, or OS build is updated.
-- **Cached target resolution**: Hook targets such as Unity window-focus handling are resolved dynamically per feature and cached persistently per APK and module version, avoiding repeated scans when unchanged.
+## Safety and performance
 
-## Distribution and licenses
+### Crash protection (CrashGuard)
 
-- Check updates through [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager), with prereleases enabled.
-- In-app **Open-source licenses** groups notices by component.
-- The project uses the MIT License. It contains no game binaries, images, audio, or Unity libraries.
-- This unofficial compatibility module is unaffiliated with the games' rights holders.
+If a game crashes or otherwise fails to complete startup three times in a row, CrashGuard automatically pauses compatibility hooks for that game starting on the next launch. When counting failures, it ignores earlier attempts if more than 10 minutes have passed since the previous launch.
 
-See [developer documentation (Japanese)](docs/development.md) for analysis and builds, and [release instructions (Japanese)](docs/releasing.md) for signing and distribution.
+If the app shows **Paused by crash protection**, select **Reset crash protection** for that game and confirm. The hooks are re-enabled on the next game launch. Protection also resets automatically when the module, game, or OS build changes.
 
-## SEKAI demo life
+### Dynamic hook discovery and caching
 
-The SEKAI settings include **Prevent life loss during live play**, ON by default. Miss judgments, scores, combos, and recovery remain unchanged. It applies when startup compatibility is enabled; close and reopen the game after changing it. Only the supported 1.0.0 demo is targeted. This is experimental, with a complete live-play hardware check still pending. See the [implementation scope (Japanese)](docs/sekai-life.md).
+The module scans for each feature's hook target in the background. One example is Unity's window focus handler in SEKAI. It saves results by game APK, module version, and OS build, skipping further scans while the cache is valid.
 
-## Title and live-start waits
+### First unlock after boot
 
-**Tap to skip title call** and **Shorten the white live-start transition** are independently switchable and ON by default. Loading, authentication, and song/note synchronization are preserved while title-voice waiting and the white effect are shortened. Close and reopen the game after changes. Android 17 hardware testing confirmed tapping during a playing title call to reach the live menu and progressing into a live session after the white transition. Stock fade duration and particles are retained. Targets and validation scope are documented in the [developer notes (Japanese)](docs/sekai-flow.md).
+Hooks that need settings or cached results wait for the [first unlock after boot](docs/first-unlock.md) before initializing. The module listens for Android's unlock event without polling or running a resident service. Locking the screen again does not repeat initialization.
 
-For solo play, the six-second fixed wait also ends early only after audio preparation, the fade, and the stock transition display are confirmed complete. If completion cannot be confirmed, the module retains the original-equivalent wait. This is controlled by **Shorten the white live-start transition** as well.
+### Size optimizations and hot reload
 
-[Build environment / ビルド環境](docs/build-environment.md)
+Release builds use R8 to optimize code and limit DEX memory use in the game process. Packaging native libraries only for `arm64-v8a` and keeping only English and Japanese language resources also reduces APK size.
+
+The Java layer supports hot reload. If the native library changes, the module waits until the next game launch to apply the update safely.
+
+## Installation and use
+
+1. Install the signed release APK from [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases) or [Android Mods Manager](https://github.com/Android-Mods-Tools/AndroidModsManager). The latest stable release is **v0.2.20**. You can check for and install stable updates in Android Mods Manager.
+2. On your rooted device, enable Legacy Game Tools in Vector or another framework that supports `Xposed API 102`. Select only the two demos listed above. You do not need to select SystemUI or the system framework.
+3. In Legacy Game Tools, make sure **Enable compatibility fix** is on for the game you want to use. Adjust the SEKAI options as needed.
+4. If the game is running, close it completely and reopen it. You do not need to modify the game APK or saved data, or reboot the device.
+
+**To disable the fix**, turn off **Enable compatibility fix** for that game. To disable the entire module, turn it off in the framework. In either case, restart the game to restore its original startup behavior and, in SEKAI, the original behavior of all affected features. You do not need to delete game data.
+
+## Verification and limitations
+
+Online services for both demos have ended. The module does not restore server connectivity or distribute game data. Progress beyond network waits and full game functionality are not guaranteed.
+
+The following behavior was verified on a **Galaxy S26 Ultra running Android 17**.
+
+| Game | Verified behavior |
+| --- | --- |
+| D4DJ D4U | The game reached the network wait screen (Connecting…). |
+| SEKAI | The game displayed the startup notice. Tapping during the title call opened the live menu, and a live session started after the white transition. [Device test notes](docs/sekai-flow-validation.md) |
+
+Other OS versions and devices remain unverified. Legacy Game Tools is an unofficial compatibility module with no affiliation to the games' rights holders.
+
+## License and related documentation
+
+Legacy Game Tools is distributed under the [MIT License](LICENSE). It includes no game binaries, game images or audio, or Unity libraries.
+
+### Developer documentation
+
+- [Startup crash analysis and implementation](docs/development.md)
+- [Build environment](docs/build-environment.md)
+- [Signing and release process](docs/releasing.md)
+- [CPU and memory optimizations and their test coverage](docs/efficiency.md)
