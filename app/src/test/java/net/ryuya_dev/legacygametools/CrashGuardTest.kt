@@ -1,5 +1,7 @@
 package net.ryuya_dev.legacygametools
 
+import android.app.ActivityManager.RunningAppProcessInfo
+import android.app.ApplicationExitInfo
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -129,5 +131,209 @@ class CrashGuardTest {
         assertEquals(0, healthy.strikes)
         assertFalse(healthy.disabled)
         assertEquals(0L, healthy.lastAttemptAtMs)
+    }
+
+    private val firstStartMs = 1_000_000L
+    private val initialState = CrashGuard.State(moduleVersion = 32, hostSignature = "host")
+
+    private fun exit(reason: Int, importance: Int = RunningAppProcessInfo.IMPORTANCE_FOREGROUND) =
+        CrashGuard.ExitRecord(pid = 100, reason = reason, importance = importance, timestampMs = firstStartMs + 1_000L)
+
+    private val benignExits = listOf(
+        exit(ApplicationExitInfo.REASON_OTHER),
+        exit(ApplicationExitInfo.REASON_FREEZER),
+        exit(ApplicationExitInfo.REASON_USER_REQUESTED),
+        exit(ApplicationExitInfo.REASON_USER_STOPPED),
+        exit(ApplicationExitInfo.REASON_LOW_MEMORY),
+        exit(ApplicationExitInfo.REASON_EXIT_SELF),
+        exit(ApplicationExitInfo.REASON_DEPENDENCY_DIED),
+        exit(ApplicationExitInfo.REASON_PERMISSION_CHANGE),
+        exit(ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE),
+        exit(ApplicationExitInfo.REASON_PACKAGE_UPDATED),
+        exit(ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE),
+        exit(ApplicationExitInfo.REASON_ANR, RunningAppProcessInfo.IMPORTANCE_CACHED),
+    )
+    private val crashExits = listOf(
+        exit(ApplicationExitInfo.REASON_CRASH),
+        exit(ApplicationExitInfo.REASON_CRASH_NATIVE),
+        exit(ApplicationExitInfo.REASON_ANR),
+        exit(ApplicationExitInfo.REASON_ANR, RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE),
+    )
+
+    private fun begin(
+        current: CrashGuard.State = initialState,
+        pid: Int = 100,
+        nowMs: Long = firstStartMs,
+        exits: List<CrashGuard.ExitRecord> = emptyList(),
+    ) = CrashGuard.evaluateBegin(current, 32, "host", nowMs = nowMs, currentPid = pid, exits = exits)
+
+    @Test
+    fun classifiesExitReasonsWithoutOverlap() {
+        val backgroundAnrs = listOf(
+            exit(ApplicationExitInfo.REASON_ANR, 0),
+            exit(ApplicationExitInfo.REASON_ANR, RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE + 1),
+        )
+        for (record in benignExits + backgroundAnrs) {
+            assertTrue(record.toString(), CrashGuard.isBenignExit(record))
+            assertFalse(record.toString(), CrashGuard.isCrashExit(record))
+        }
+        for (record in crashExits + exit(ApplicationExitInfo.REASON_ANR, 1)) {
+            assertTrue(record.toString(), CrashGuard.isCrashExit(record))
+            assertFalse(record.toString(), CrashGuard.isBenignExit(record))
+        }
+        for (reason in listOf(ApplicationExitInfo.REASON_SIGNALED, ApplicationExitInfo.REASON_INITIALIZATION_FAILURE)) {
+            assertFalse(CrashGuard.isCrashExit(exit(reason)))
+            assertFalse(CrashGuard.isBenignExit(exit(reason)))
+        }
+    }
+
+    @Test
+    fun repeatedShortBenignSessionsNeverAccumulateStrikes() {
+        for (record in benignExits) {
+            var state = begin().second
+            repeat(10) { index ->
+                val nowMs = firstStartMs + (index + 1) * 5_000L
+                val previous = record.copy(pid = state.lastPid, timestampMs = nowMs - 1_000L)
+                val (allowed, next) = begin(state, 101 + index, nowMs, listOf(previous))
+                assertTrue(previous.toString(), allowed)
+                assertEquals(previous.toString(), 1, next.strikes)
+                assertFalse(next.disabled)
+                assertTrue(next.inFlight)
+                assertEquals(previous.timestampMs, next.lastExitTimestamp)
+                state = next
+            }
+        }
+    }
+
+    @Test
+    fun blocksFourthStartAfterThreeStartupCrashes() {
+        verifyThreeCrashes(markHealthy = false)
+    }
+
+    @Test
+    fun blocksFourthStartAfterThreeRuntimeCrashes() {
+        verifyThreeCrashes(markHealthy = true)
+    }
+
+    private fun verifyThreeCrashes(markHealthy: Boolean) {
+        val intervalMs = if (markHealthy) 30_000L else 5_000L
+        for (record in crashExits) {
+            var state = begin().second
+            repeat(3) { index ->
+                val startedAt = firstStartMs + index * intervalMs
+                assertEquals(index + 1, state.strikes)
+                assertFalse(state.disabled)
+                assertTrue(state.inFlight)
+                if (markHealthy) {
+                    val healthy = CrashGuard.evaluateHealthy(32, "host", current = state)
+                    assertEquals(index, healthy.strikes)
+                    assertEquals(if (index == 0) 0L else startedAt, healthy.lastAttemptAtMs)
+                    assertEquals(state.lastExitTimestamp, healthy.lastExitTimestamp)
+                    assertEquals(100 + index, healthy.lastPid)
+                    assertFalse(healthy.inFlight)
+                    state = healthy
+                }
+                val nowMs = startedAt + intervalMs
+                val previous = record.copy(pid = 100 + index, timestampMs = nowMs - 1_000L)
+                val (allowed, next) = begin(state, 101 + index, nowMs, listOf(previous))
+                assertEquals(previous.toString(), index < 2, allowed)
+                assertEquals(previous.timestampMs, next.lastExitTimestamp)
+                state = next
+            }
+            assertTrue(state.disabled)
+            assertFalse(state.inFlight)
+            assertEquals(3, state.strikes)
+        }
+    }
+
+    @Test
+    fun benignThirdExitKeepsTwoConfirmedCrashesUntilFourthExit() {
+        var state = begin().second
+        val crash = ApplicationExitInfo.REASON_CRASH
+        val reasons = listOf(crash, crash, ApplicationExitInfo.REASON_USER_REQUESTED, crash)
+        for ((index, reason) in reasons.withIndex()) {
+            val nowMs = firstStartMs + (index + 1) * 5_000L
+            val previous = exit(reason).copy(pid = 100 + index, timestampMs = nowMs - 1_000L)
+            val (allowed, next) = begin(state, 101 + index, nowMs, listOf(previous))
+            assertEquals(index < 3, allowed)
+            assertEquals(index == 3, next.disabled)
+            assertEquals(if (index == 0) 2 else 3, next.strikes)
+            state = next
+        }
+    }
+
+    @Test
+    fun missingOrUnclassifiedExitCountsOnlyForUnfinishedAttempts() {
+        val pending = begin().second
+        val healthy = CrashGuard.evaluateHealthy(32, "host", current = pending)
+        val records = listOf(
+            exit(ApplicationExitInfo.REASON_CRASH).copy(pid = 999),
+            exit(ApplicationExitInfo.REASON_SIGNALED),
+            exit(ApplicationExitInfo.REASON_INITIALIZATION_FAILURE),
+        )
+        for (record in records) {
+            val exits = listOf(record)
+            assertEquals(2, begin(pending, 101, firstStartMs + 5_000L, exits).second.strikes)
+            assertEquals(1, begin(healthy, 101, firstStartMs + 5_000L, exits).second.strikes)
+        }
+        assertEquals(1, begin(healthy, 101, firstStartMs + 5_000L).second.strikes)
+    }
+
+    @Test
+    fun matchesOnlyLatestUnprocessedExitOfPreviousPid() {
+        val crash = exit(ApplicationExitInfo.REASON_CRASH)
+        val newer = exit(ApplicationExitInfo.REASON_OTHER).copy(timestampMs = firstStartMs + 2_000L)
+        val history = listOf(crash, newer, crash.copy(timestampMs = firstStartMs + 1_500L))
+        val next = begin(begin().second, 101, firstStartMs + 5_000L, history).second
+        assertEquals(1, next.strikes)
+        assertEquals(newer.timestampMs, next.lastExitTimestamp)
+
+        // 以前と同じ PID が再利用されても処理済みの履歴を再加算しない。
+        val reused = CrashGuard.evaluateHealthy(32, "host", current = next, currentPid = 100)
+        assertEquals(100, reused.lastPid)
+        val duplicates = listOf(crash, crash.copy(timestampMs = newer.timestampMs))
+        val result = begin(reused, 102, firstStartMs + 10_000L, duplicates).second
+        assertEquals(1, result.strikes)
+        assertEquals(newer.timestampMs, result.lastExitTimestamp)
+        val recent = crash.copy(timestampMs = firstStartMs + 8_000L)
+        val samePid = begin(reused, 100, firstStartMs + 10_000L, listOf(recent)).second
+        assertEquals(1, samePid.strikes)
+        assertEquals(newer.timestampMs, samePid.lastExitTimestamp)
+    }
+
+    @Test
+    fun checksCrashAgeIndependentlyOfAttemptAge() {
+        val previous = begin().second.copy(strikes = 3)
+        val crash = exit(ApplicationExitInfo.REASON_CRASH)
+        val boundary = crash.timestampMs + CrashGuard.STRIKE_WINDOW_MS
+        val (allowed, recent) = begin(previous, 101, boundary, listOf(crash))
+        assertTrue(allowed)
+        assertEquals(2, recent.strikes)
+        val (afterExpiry, expired) = begin(previous, 101, boundary + 1L, listOf(crash))
+        assertTrue(afterExpiry)
+        assertEquals(1, expired.strikes)
+        assertEquals(crash.timestampMs, expired.lastExitTimestamp)
+    }
+
+    @Test
+    fun readsLegacyPropertiesAndPreservesExitTrackingOnRoundTrip() {
+        val file = Files.createTempFile("crash_guard", ".properties").toFile()
+        try {
+            file.writeText("moduleVersion=32\nhostSignature=host\nstrikes=2\ndisabled=false\n")
+            val legacy = CrashGuard.readState(file)
+            assertEquals(initialState.copy(strikes = 2, inFlight = true), legacy)
+            file.writeText("strikes=3\ndisabled=true\n")
+            assertEquals(CrashGuard.State(strikes = 3, disabled = true), CrashGuard.readState(file))
+            file.writeText("strikes=0\n")
+            assertEquals(CrashGuard.State(), CrashGuard.readState(file))
+
+            val pending = legacy.copy(lastPid = 123, lastAttemptAtMs = firstStartMs, lastExitTimestamp = 950_000L)
+            for (state in listOf(pending, pending.copy(inFlight = false))) {
+                assertTrue(CrashGuard.writeState(file, state))
+                assertEquals(state, CrashGuard.readState(file))
+            }
+        } finally {
+            file.delete()
+        }
     }
 }
