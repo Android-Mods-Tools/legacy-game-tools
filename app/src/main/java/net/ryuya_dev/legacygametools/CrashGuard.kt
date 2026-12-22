@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import dev.ryuya.xposedkit.CrashGuardPolicy
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -20,8 +21,8 @@ internal object CrashGuard {
     private const val TAG = "LegacyGameTools"
     private const val FILE_NAME = "legacygametools_crash_guard.properties"
     private const val MAX_EXIT_RECORDS = 16
-    internal const val MAX_STRIKES = 3
-    internal const val STRIKE_WINDOW_MS = 10 * 60 * 1000L
+    internal const val MAX_STRIKES = CrashGuardPolicy.DEFAULT_MAX_STRIKES
+    internal const val STRIKE_WINDOW_MS = CrashGuardPolicy.DEFAULT_STRIKE_WINDOW_MS
 
     internal data class ExitRecord(
         val pid: Int,
@@ -82,7 +83,14 @@ internal object CrashGuard {
         val versionChanged = this.moduleVersion != moduleVersion || this.hostSignature != hostSignature
         val epochReset = resetEpoch > 0L && this.resetEpoch != resetEpoch
         return if (versionChanged || epochReset) {
-            State(moduleVersion = moduleVersion, hostSignature = hostSignature, resetEpoch = resetEpoch)
+            val healthy = CrashGuardPolicy.evaluateHealthy(moduleVersion, hostSignature, resetEpoch)
+            State(
+                moduleVersion = healthy.moduleVersion,
+                hostSignature = healthy.scopeSignature,
+                strikes = healthy.strikes,
+                disabled = healthy.disabled,
+                resetEpoch = healthy.resetEpoch,
+            )
         } else {
             this
         }

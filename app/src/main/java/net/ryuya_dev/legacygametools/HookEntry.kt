@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import dalvik.system.PathClassLoader
+import dev.ryuya.xposedkit.AutoDeoptSession
 import io.github.libxposed.api.XposedInterface.HookHandle
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
@@ -31,6 +32,7 @@ class HookEntry : XposedModule() {
     @Volatile private var host: Host? = null
     @Volatile private var focusHookTarget: Pair<String, String>? = null
     @Volatile private var focusHookHandle: HookHandle? = null
+    @Volatile private var deoptSession: AutoDeoptSession? = null
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         processName = param.processName
@@ -67,6 +69,8 @@ class HookEntry : XposedModule() {
         return MainThreadReload.run(main) {
             // ホットリロード前に遅延タイマーおよび進行中のバックグラウンド DexKit 探索世代を無効化する
             reloadGeneration.incrementAndGet()
+            deoptSession?.retire()
+            deoptSession = null
             param.setSavedInstanceState(arrayOf(current.context, current.gameLoader,
                 current.nativeLoader, current.nativeDigest, current.sekaiBpm))
             main.removeCallbacksAndMessages(null)
@@ -89,6 +93,7 @@ class HookEntry : XposedModule() {
         host = current
         focusHookTarget = null
         focusHookHandle = null
+        deoptSession = null
         check(MainThreadReload.run(main) {
             installFocusHook(current)
             param.oldHookHandles.forEach { it.unhook() }
@@ -195,15 +200,18 @@ class HookEntry : XposedModule() {
                 dexWorker.execute {
                     if (reloadGeneration.get() != expectedGen) return@execute
                     val resolved = GameDexResolvers.resolveUnityFocus(current.context) ?: return@execute
-                    if (reloadGeneration.get() != expectedGen) return@execute
-                    val discoveredTarget = resolved.unityPlayerClass to resolved.focusMethodName
-                    if (focusHookTarget == discoveredTarget) return@execute
-                    runCatching {
-                        val previousHandle = focusHookHandle
-                        applyFocusHook(current, resolved.unityPlayerClass, resolved.focusMethodName)
-                        previousHandle?.unhook()
-                    }.onFailure { error ->
-                        log(Log.WARN, TAG, "Background Unity focus hook failed", error)
+                    // ホットリロードによる停止と競合しないよう、世代確認とフックの差し替えをメインスレッドで行う。
+                    main.post {
+                        if (reloadGeneration.get() != expectedGen) return@post
+                        val discoveredTarget = resolved.unityPlayerClass to resolved.focusMethodName
+                        if (focusHookTarget == discoveredTarget) return@post
+                        runCatching {
+                            val previousHandle = focusHookHandle
+                            applyFocusHook(current, resolved.unityPlayerClass, resolved.focusMethodName)
+                            previousHandle?.unhook()
+                        }.onFailure { error ->
+                            log(Log.WARN, TAG, "Background Unity focus hook failed", error)
+                        }
                     }
                 }
             }
@@ -221,6 +229,20 @@ class HookEntry : XposedModule() {
         }
         focusHookTarget = className to methodName
         focusHookHandle = handle
+
+        deoptSession?.retire()
+        val session = AutoDeoptSession(
+            module = this,
+            loader = current.gameLoader,
+            moduleInfo = runCatching { moduleApplicationInfo }.getOrNull(),
+            moduleVersion = BuildConfig.VERSION_CODE,
+            feature = "unity_focus_${current.context.packageName}",
+            logTag = TAG,
+        )
+        session.record(focus)
+        session.deoptimizeClassesSync(unity)
+        deoptSession = session
+        session.scheduleCallGraph(current.context)
     }
 
     private class Host(

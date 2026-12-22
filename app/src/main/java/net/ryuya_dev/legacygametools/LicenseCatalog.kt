@@ -43,6 +43,7 @@ internal fun parseLicenses(app: String, read: (String) -> String): List<LicenseE
             "flatbuffers-java" -> "FLATBUFFERS-$version.txt"
             "cxx" -> "LIBCXX-$version.txt"
             "kotlin-stdlib" -> "KOTLIN-$version.txt"
+            "xposed-runtime-kit" -> "XPOSED-RUNTIME-KIT-$version.txt"
             else -> "Apache-2.0.txt"
         }
         result += LicenseEntry(
