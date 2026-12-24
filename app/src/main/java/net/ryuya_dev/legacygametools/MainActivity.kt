@@ -1,5 +1,6 @@
 package net.ryuya_dev.legacygametools
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -31,7 +32,7 @@ import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textview.MaterialTextView
 import java.util.HashMap
 
-/* Each supported game gets an installed-version summary, toggle, and launch action. */
+/** 対応ゲームごとにインストール済みのバージョン、設定スイッチ、起動ボタンを表示する。 */
 class MainActivity : AppCompatActivity() {
     private val statuses: MutableMap<String, MaterialTextView> = HashMap<String, MaterialTextView>()
     private lateinit var preferences: SharedPreferences
@@ -76,16 +77,18 @@ class MainActivity : AppCompatActivity() {
             MaterialR.style.TextAppearance_Material3_TitleMedium, androidx.appcompat.R.attr.colorPrimary))
         about.addView(text(getString(R.string.scope_note), false))
         val source = button(getString(R.string.source))
-        source.setOnClickListener(
-            android.view.View.OnClickListener { view: View ->
+        source.setOnClickListener { view ->
+            try {
                 startActivity(
                     Intent(
                         Intent.ACTION_VIEW,
                         Uri.parse("https://github.com/OneUI-Mods/legacy-game-tools"),
                     ),
                 )
-            },
-        )
+            } catch (_: ActivityNotFoundException) {
+                Snackbar.make(view, R.string.no_browser_found, Snackbar.LENGTH_LONG).show()
+            }
+        }
         about.addView(source, buttonSize())
         val licenses = button(getString(R.string.licenses))
         licenses.setOnClickListener(
@@ -170,12 +173,18 @@ class MainActivity : AppCompatActivity() {
         card.addView(text(getString(R.string.restart_note), false))
         val open = button(getString(R.string.open_game))
         open.setEnabled(installed)
-        open.setOnClickListener(
-            android.view.View.OnClickListener { view: View ->
-                val launch = getPackageManager().getLaunchIntentForPackage(game)
-                if (launch != null) startActivity(launch)
-            },
-        )
+        open.setOnClickListener { view ->
+            val launch = packageManager.getLaunchIntentForPackage(game)
+            if (launch == null) {
+                Snackbar.make(view, R.string.not_installed, Snackbar.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            try {
+                startActivity(launch)
+            } catch (_: ActivityNotFoundException) {
+                Snackbar.make(view, R.string.not_installed, Snackbar.LENGTH_SHORT).show()
+            }
+        }
         card.addView(open, buttonSize())
         val resetGuard = outlinedButton(getString(R.string.crash_guard_reset))
         resetGuard.setOnClickListener { view: View ->

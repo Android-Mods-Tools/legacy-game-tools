@@ -65,7 +65,7 @@ Java 側はホットリロードに対応しています。ネイティブライ
 
 ## インストールと使い方
 
-1. [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases) または [Android Mods Manager](https://github.com/Android-Mods-Tools/AndroidModsManager) から署名済みのリリース APK をインストールします。最新安定版は **v0.2.20** です。Android Mods Manager では安定版の更新確認とインストールができます。
+1. [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases) または [Android Mods Manager](https://github.com/Android-Mods-Tools/AndroidModsManager) から署名済みのリリース APK をインストールします。最新安定版は **v0.2.23** です。Android Mods Manager では安定版の更新確認とインストールができます。
 2. root 環境で Vector などの `Xposed API 102` 対応フレームワークを開き、Legacy Game Tools を有効にします。対象には上記の体験版 2 本だけを選択します。SystemUI やシステムフレームワークは不要です。
 3. Legacy Game Tools で対象ゲームの **「起動互換修正を使う」** が ON になっていることを確認します。セカイでは必要に応じて各オプションも設定します。
 4. ゲームが起動中なら、完全に終了してから開き直します。ゲームの APK や保存データの変更、端末の再起動は不要です。

@@ -18,6 +18,7 @@
     <string name="scope_note">Supports D4DJ D4U 1.2.1 and the installed セカイ 1.0.0 (com.sega.pjsekai.re), arm64. Fixes an old Unity memory-tracking crash. Does not provide game content or restore online services.</string>
     <string name="about">About</string>
     <string name="source">Source code</string>
+    <string name="no_browser_found">No browser app found to open this link.</string>
     <string name="licenses">Open source licenses</string>
     <string name="close">Close</string>
     <string name="prevent_life_loss">Prevent life loss during lives</string>

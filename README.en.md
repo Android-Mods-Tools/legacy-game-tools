@@ -65,7 +65,7 @@ The Java layer supports hot reload. If the native library changes, the module wa
 
 ## Installation and use
 
-1. Install the signed release APK from [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases) or [Android Mods Manager](https://github.com/Android-Mods-Tools/AndroidModsManager). The latest stable release is **v0.2.20**. You can check for and install stable updates in Android Mods Manager.
+1. Install the signed release APK from [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases) or [Android Mods Manager](https://github.com/Android-Mods-Tools/AndroidModsManager). The latest stable release is **v0.2.23**. You can check for and install stable updates in Android Mods Manager.
 2. On your rooted device, enable Legacy Game Tools in Vector or another framework that supports `Xposed API 102`. Select only the two demos listed above. You do not need to select SystemUI or the system framework.
 3. In Legacy Game Tools, make sure **Enable compatibility fix** is on for the game you want to use. Adjust the SEKAI options as needed.
 4. If the game is running, close it completely and reopen it. You do not need to modify the game APK or saved data, or reboot the device.

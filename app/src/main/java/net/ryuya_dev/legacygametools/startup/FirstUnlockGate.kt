@@ -1,49 +1,46 @@
 package net.ryuya_dev.legacygametools.startup
 
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.UserManager
 import android.util.Log
+import dev.ryuya.xposedkit.CancelHandle
+import dev.ryuya.xposedkit.UnlockGate
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
-/** Defer CE-dependent setup until first unlock; normal later locks do not stop it. */
+/** 初回アンロックまで認証情報に依存する初期化を保留し、世代交代時には待機を取り消す。 */
 internal class FirstUnlockGate {
     private val waiting = AtomicBoolean()
+    private val pending = AtomicReference<CancelHandle?>()
 
-    fun run(context: Context, ready: () -> Unit) {
+    fun run(context: Context, ready: () -> Unit): CancelHandle {
         val host = context.applicationContext ?: context
-        fun unlocked() = host.getSystemService(UserManager::class.java)?.isUserUnlocked == true
-        if (unlocked()) {
+        if (UnlockGate.isUnlocked(host)) {
             ready()
-            return
+            return CancelHandle.NO_OP
         }
-        // Repeated lifecycle callbacks while locked must not add duplicate receivers.
-        if (!waiting.compareAndSet(false, true)) return
-        UnlockStartup(::unlocked) { check ->
-                val receiver =
-                    object : BroadcastReceiver() {
-                        override fun onReceive(context: Context, intent: Intent) {
-                            if (intent.action == Intent.ACTION_USER_UNLOCKED) check()
-                        }
-                    }
-                host.registerReceiver(
-                    receiver,
-                    IntentFilter(Intent.ACTION_USER_UNLOCKED),
-                    Context.RECEIVER_NOT_EXPORTED,
-                )
-                val removeListener: () -> Unit = { host.unregisterReceiver(receiver) }
-                removeListener
-            }
-            .run {
-                // A broadcast callback is outside the framework's protective hook boundary.
-                // A failed initialization must leave the host running with its native behavior.
+        if (!waiting.compareAndSet(false, true)) return CancelHandle.NO_OP
+        val handle = try {
+            UnlockGate.whenUnlocked(host) {
+                // 通知はフックの例外保護の外で届くため、初期化の失敗をホストへ伝播させない。
                 try {
                     ready()
                 } catch (error: Throwable) {
                     Log.e("FirstUnlockGate", "Deferred initialization stopped", error)
                 }
             }
+        } catch (error: Throwable) {
+            waiting.set(false)
+            throw error
+        }
+        // 登録中に世代が終了していた場合は、受け取ったハンドルを直ちに解除する。
+        if (!pending.compareAndSet(null, handle)) {
+            handle.cancel()
+            return CancelHandle.NO_OP
+        }
+        return handle
+    }
+
+    fun cancel() {
+        pending.getAndSet(CancelHandle.NO_OP)?.cancel()
     }
 }

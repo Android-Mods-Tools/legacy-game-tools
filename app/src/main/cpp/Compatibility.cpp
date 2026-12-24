@@ -16,6 +16,8 @@
 #include <link.h>
 #include <mutex>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace {
 constexpr char kTag[] = "LegacyGameTools";
@@ -31,9 +33,12 @@ RemoveHook removeHook = nullptr;
 TrackerFunction originalContains = nullptr, originalInsert = nullptr, originalErase = nullptr;
 std::atomic<bool> enabled{false};
 std::atomic<bool> installed{false};
+std::mutex unityInstallMutex;
 std::mutex trackingMutex, statusMutex;
 OverflowTracker overflow;
 std::string status = "waiting";
+// 登録側だけが grpcHookMutex の内側で短時間取得する。フックの登録・解除中は保持しない。
+std::mutex grpcDataMutex;
 std::string grpcExtraRoot;
 std::string grpcCombinedRoots;
 using OverrideRoots = void (*)(const char *);
@@ -43,30 +48,41 @@ GrpcCreateCredentials originalGrpcCreateCredentials = nullptr;
 std::atomic<bool> grpcHookInstalled{false};
 std::mutex grpcHookMutex;
 
-// Preserve the library's normal public roots and append only the configured
-// local CA. Certificate and hostname verification remain active.
+// 既定のルート証明書に設定済みのローカル CA だけを追加し、証明書とホスト名の検証は維持する。
 void overrideGrpcRoots(const char *roots) {
-  std::string combined = roots ? roots : "";
-  combined += "\n" + grpcExtraRoot + "\n";
-  grpcCombinedRoots = combined;
+  std::string combined;
+  {
+    std::lock_guard lock(grpcDataMutex);
+    combined = std::string(roots ? roots : "") + "\n" + grpcExtraRoot + "\n";
+    grpcCombinedRoots = combined;
+  }
+  // 元の関数から再入しても、呼び出し中の文字列は書き換わらない。
   originalOverrideRoots(combined.c_str());
   __android_log_print(ANDROID_LOG_INFO, kTag, "D4U local gRPC CA added");
 }
 
 void *createGrpcCredentials(const char *roots, const char *cert, const char *key) {
-  if (roots) {
-    std::string combined = std::string(roots) + "\n" + grpcExtraRoot + "\n";
-    return originalGrpcCreateCredentials(combined.c_str(), cert, key);
+  std::string combined;
+  bool hasRoots = false;
+  {
+    std::lock_guard lock(grpcDataMutex);
+    if (roots) {
+      combined = std::string(roots) + "\n" + grpcExtraRoot + "\n";
+      hasRoots = true;
+    } else if (!grpcCombinedRoots.empty()) {
+      combined = grpcCombinedRoots;
+      hasRoots = true;
+    }
   }
-  return originalGrpcCreateCredentials(grpcCombinedRoots.empty() ? nullptr : grpcCombinedRoots.c_str(), cert, key);
+  return originalGrpcCreateCredentials(hasRoots ? combined.c_str() : nullptr, cert, key);
 }
 
 struct Profile {
   const char *buildId;
   uintptr_t contains, insert, erase;
 };
-// Exact ELF build IDs from the installed, unmodified games. Offsets are never
-// guessed for another engine revision. No game binaries are bundled.
+// 未改変のゲームで確認した ELF ビルド ID に限り、対応するオフセットを使う。
+// 別のエンジン版への流用やゲーム本体の同梱は行わない。
 constexpr Profile kProfiles[] = {
     {"a2b17a2b7ba7fb959c18b4e2b3c193c0eb89568e", 0xc177b8, 0xc17884, 0xc17ac4},
     {"02b347fdce531565010cebf5d8b4740dd1bf8e44", 0x6abb98, 0x6abc64, 0x6abea4},
@@ -80,11 +96,8 @@ void report(const char *value) {
   __android_log_print(ANDROID_LOG_INFO, kTag, "%s", value);
 }
 
-// Unity's original tracker has five 4-GiB address buckets. Modern Scudo can
-// scatter a small heap across more buckets; this is unrelated to actual RAM
-// use. Preserve the original tracker for representable pointers. Only
-// overflowing pointers enter our additional set, and leave it when Unity frees
-// them.
+// Unity の追跡領域は 4 GiB ごとに 5 枠しかなく、Scudo では少量の確保でも枠を超え得る。
+// 枠内のポインタは従来どおり追跡し、あふれた分だけ別の集合で解放まで管理する。
 bool fitsOriginalTracker(void *owner, uintptr_t address) {
   uint32_t prefix = address >> 32;
   if (prefix == 0) {
@@ -144,7 +157,7 @@ int inspectLibrary(dl_phdr_info *info, size_t, void *) {
     return 1;
   }
   const uintptr_t offsets[] = {match->contains, match->insert, match->erase};
-  // Guard function prologues as well as ELF identity before modifying code.
+  // 書き換え前に ELF の識別情報と各関数の先頭命令を照合する。
   constexpr uint32_t signatures[][4] = {
       {0xd360fc28, 0x340002a8, 0xaa1f03ea, 0x9102c00b},
       {0xd10243ff, 0xa90563f9, 0xa9065bf7, 0xa90753f5},
@@ -190,27 +203,43 @@ void libraryLoaded(const char *name, void *handle) {
   legacy::sekai::life::libraryLoaded(name, handle);
   legacy::sekai::flow::libraryLoaded(name, handle);
   legacy::sekai::ready::libraryLoaded(name, handle);
-  if (name && !grpcExtraRoot.empty() && !grpcHookInstalled && std::string(name).ends_with("libgrpc_csharp_ext.so")) {
-    std::lock_guard lock(grpcHookMutex);
-    if (grpcHookInstalled) return;
+  if (name && !grpcHookInstalled.load() && std::string_view(name).ends_with("libgrpc_csharp_ext.so")) {
+    std::lock_guard hookLock(grpcHookMutex);
+    if (grpcHookInstalled.load()) return;
+    bool hasExtraRoot;
+    {
+      std::lock_guard dataLock(grpcDataMutex);
+      hasExtraRoot = !grpcExtraRoot.empty();
+    }
+    if (!hasExtraRoot) return;
     void *credentialsTarget = dlsym(handle, "grpcsharp_ssl_credentials_create");
+    bool credentialsHooked = false;
     if (credentialsTarget) {
-      int rc = installHook(credentialsTarget, reinterpret_cast<void *>(createGrpcCredentials),
-                           reinterpret_cast<void **>(&originalGrpcCreateCredentials));
+      const int rc = installHook(credentialsTarget, reinterpret_cast<void *>(createGrpcCredentials),
+                                 reinterpret_cast<void **>(&originalGrpcCreateCredentials));
+      credentialsHooked = rc == 0;
       __android_log_print(ANDROID_LOG_INFO, kTag, "D4U credentials hook=%d", rc);
     }
     void *target = dlsym(handle, "grpcsharp_override_default_ssl_roots");
     if (!target || installHook(target, reinterpret_cast<void *>(overrideGrpcRoots),
                                reinterpret_cast<void **>(&originalOverrideRoots)) != 0) {
+      if (credentialsHooked && removeHook) {
+        removeHook(credentialsTarget);
+      }
+      originalGrpcCreateCredentials = nullptr;
       __android_log_print(ANDROID_LOG_ERROR, kTag, "D4U gRPC CA hook failed");
-    } else grpcHookInstalled = true;
+      return;
+    }
+    grpcHookInstalled.store(true);
   }
-  if (!enabled || installed || !name || !std::string(name).ends_with("libunity.so")) {
+  if (!enabled.load() || installed.load() || !name || !std::string_view(name).ends_with("libunity.so")) {
     return;
   }
+  std::lock_guard lock(unityInstallMutex);
+  if (!enabled.load() || installed.load()) return;
   dl_iterate_phdr(inspectLibrary, nullptr);
 }
-} // namespace
+} // 無名名前空間
 
 extern "C" [[gnu::visibility("default"), gnu::used]]
 LibraryLoaded native_init(const NativeApi *api) {
@@ -243,7 +272,10 @@ Java_net_ryuya_1dev_legacygametools_nativebridge_NativeBindings_configureGrpcCa(
   std::string pem((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
   env->ReleaseStringUTFChars(path, filename);
   if (pem.find("-----BEGIN CERTIFICATE-----") != std::string::npos && pem.size() < 65536) {
-    grpcExtraRoot = std::move(pem);
+    {
+      std::lock_guard lock(grpcDataMutex);
+      grpcExtraRoot = std::move(pem);
+    }
     __android_log_print(ANDROID_LOG_INFO, kTag, "D4U local gRPC CA configured");
   }
 }
