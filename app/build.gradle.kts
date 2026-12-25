@@ -23,8 +23,8 @@ android {
         applicationId = "net.ryuya_dev.legacygametools"
         minSdk = 36
         targetSdk = 37
-        versionCode = 35
-        versionName = "0.2.24"
+        versionCode = 36
+        versionName = "0.2.25"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
     }
@@ -97,7 +97,7 @@ dependencies {
     testImplementation("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
     implementation("org.luckypray:dexkit:2.3.1")
-    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.1")
+    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.2")
 
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("com.google.android.material:material:1.14.0")
@@ -132,6 +132,8 @@ val dependencyLicenses =
         inputs.file(rootProject.file("third_party/components.tsv"))
         inputs.dir(rootProject.file("third_party"))
         inputs.file(rootProject.file("LICENSE"))
+        val ndkNotice = file("src/main/assets/LIBCXX-NOTICE.txt")
+        inputs.file(ndkNotice)
         inputs.file(layout.buildDirectory.file("runtime-components.txt"))
         outputs.dir(generatedLicenses)
         doLast {
@@ -156,6 +158,8 @@ val dependencyLicenses =
             val out = generatedLicenses.get().asFile
             out.mkdirs()
             rootProject.file("LICENSE").copyTo(out.resolve("APP_LICENSE.txt"), true)
+            // 本文の範囲は Kotlin の文字位置で記録し、一覧では先頭の帰属情報だけを読む。
+            val ranges = StringBuilder()
             val notices = buildString {
                 append(
                     "Bundled runtime dependencies (including transitive dependencies), plus compile-only Xposed API.\n\n",
@@ -164,14 +168,30 @@ val dependencyLicenses =
                     "AndroidX / Material: The Android Open Source Project and respective contributors.\nKotlin / coroutines / annotations: JetBrains and respective contributors.\nGuava / Error Prone / J2ObjC / JSpecify: Google and respective contributors.\nlibxposed API: libxposed contributors.\n\n",
                 )
                 for (row in rows) {
-                    append(row[0] + "\n" + row[1] + "\n" + row.getOrElse(3) { "" } + "\n\n")
+                    append(row[0] + "\n" + row[1] + "\n" + row[3] + "\n" + row[2] + "\n\n")
                 }
+                ranges.append("catalog\t0\t$length\n")
                 for (name in rows.map { it[2] }.distinct()) {
                     append("\n===== $name =====\n\n")
+                    val start = length
                     append(rootProject.file("third_party/$name").readText())
+                    ranges.append("$name\t$start\t$length\n")
                 }
             }
             out.resolve("THIRD_PARTY_NOTICES.txt").writeText(notices)
+            // 原本はそのまま同梱し、コピー可能な長さで段落ごとの区切りを索引に残す。
+            val text = ndkNotice.readText()
+            var start = 0
+            var part = 1
+            while (start < text.length) {
+                val limit = minOf(start + 180_000, text.length)
+                val boundary = if (limit < text.length) text.lastIndexOf("\n\n", limit - 2) else -1
+                val end = if (boundary >= start) boundary + 2 else limit
+                ranges.append("LIBCXX-NOTICE.txt#$part\t$start\t$end\n")
+                start = end
+                part++
+            }
+            out.resolve("LICENSE_INDEX.tsv").writeText(ranges.toString())
         }
     }
 

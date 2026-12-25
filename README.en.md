@@ -45,13 +45,13 @@ These features require **1.0.0 / code 200005** with **Enable compatibility fix**
 
 ### Crash protection (CrashGuard)
 
-If a game crashes or otherwise fails to complete startup three times in a row, CrashGuard automatically pauses compatibility hooks for that game starting on the next launch. When counting failures, it ignores earlier attempts if more than 10 minutes have passed since the previous launch.
+CrashGuard ignores crashes while the compatibility fix is off. If a game crashes or otherwise fails to complete startup three times in a row, CrashGuard automatically pauses compatibility hooks for that game starting on the next launch. When counting failures, it ignores earlier attempts if more than 10 minutes have passed since the previous launch.
 
 If the app shows **Paused by crash protection**, select **Reset crash protection** for that game and confirm. The hooks are re-enabled on the next game launch. Protection also resets automatically when the module, game, or OS build changes.
 
 ### Dynamic hook discovery and caching
 
-The module scans for each feature's hook target in the background. One example is Unity's window focus handler in SEKAI. It saves results by game APK, module version, and OS build, skipping further scans while the cache is valid.
+The module scans for Unity's window focus handler in the background only when **Tap to skip the title call** is enabled in SEKAI. It saves results by game APK, module version, and OS build, skipping further scans while the cache is valid.
 
 ### First unlock after boot
 
@@ -61,7 +61,7 @@ Hooks that need settings or cached results wait for the [first unlock after boot
 
 Release builds use R8 to optimize code and limit DEX memory use in the game process. Packaging native libraries only for `arm64-v8a` and keeping only English and Japanese language resources also reduces APK size.
 
-The Java layer supports hot reload. If the native library changes, the module waits until the next game launch to apply the update safely.
+Once the game loads the native compatibility library, the module declines hot reloads. Close the game completely and reopen it to apply an update.
 
 ## Installation and use
 

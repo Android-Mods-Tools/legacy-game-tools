@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package only a verified signed release and source archive from a clean Git revision."""
+"""変更のないリビジョンから検証済みの署名付きリリースとソースを用意する。"""
 
 import argparse
 import hashlib
@@ -19,6 +19,17 @@ def run(*args, capture=False):
     return subprocess.run(
         [str(a) for a in args], cwd=ROOT, check=True, text=True, capture_output=capture
     )
+
+
+def check_exports(native, sdk):
+    prebuilt = sdk / "ndk/30.0.16248370/toolchains/llvm/prebuilt"
+    nm = next(prebuilt.glob("*/bin/llvm-nm.exe" if os.name == "nt" else "*/bin/llvm-nm"))
+    symbols = subprocess.check_output([nm, "-D", "--defined-only", "-j", "-"], input=native)
+    methods = ("configure", "configureGrpcCa", "configureSekaiBpm", "configureSekaiFlow",
+               "configureSekaiLife", "nativeStatus", "setSekaiFocused")
+    prefix = "Java_net_ryuya_1dev_legacygametools_nativebridge_NativeBindings_"
+    if sorted(symbols.decode().splitlines()) != sorted(["native_init", *(prefix + m for m in methods)]):
+        raise RuntimeError("Unexpected native exports")
 
 
 def validate(apk, tools):
@@ -72,6 +83,7 @@ def validate(apk, tools):
         native = archive.read("lib/arm64-v8a/liblegacycompat.so")
         if native[:6] != b"\x7fELF\x02\x01":
             raise RuntimeError("Expected a little-endian 64-bit ELF library")
+        check_exports(native, tools.parent.parent)
         phoff = struct.unpack_from("<Q", native, 32)[0]
         phentsize, phnum = struct.unpack_from("<HH", native, 54)
         for number in range(phnum):
@@ -83,11 +95,17 @@ def validate(apk, tools):
         for name in [
             "APP_LICENSE.txt",
             "THIRD_PARTY_NOTICES.txt",
-            "Apache-2.0.txt",
+            "LICENSE_INDEX.tsv",
             "LIBCXX-NOTICE.txt",
         ]:
             if not archive.read("assets/" + name).strip():
                 raise RuntimeError("Missing bundled license")
+        notices = archive.read("assets/THIRD_PARTY_NOTICES.txt")
+        apache = (ROOT / "third_party/Apache-2.0.txt").read_bytes()
+        if ("assets/Apache-2.0.txt" in archive.namelist()
+                or notices.count(b"===== Apache-2.0.txt =====\n\n" + apache) != 1
+                or b"===== FLATBUFFERS-" in notices):
+            raise RuntimeError("Expected one shared Apache-2.0 license section")
         scopes = set(archive.read(prefix + "scope.list").decode().split())
         if scopes != {"com.bushiroad.d4djddedition", "com.sega.pjsekai.re"}:
             raise RuntimeError("Unexpected hook scope")

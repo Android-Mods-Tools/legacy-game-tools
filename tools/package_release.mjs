@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-/** Python-free equivalent of package_release.py, with both native test suites. */
+/** ネイティブ試験を含む署名付きリリースの検証と梱包を行う。 */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -22,6 +22,17 @@ function requireCondition(condition, message) {
 function member(apk, name) {
   return execFileSync('unzip', ['-p', apk, name], { maxBuffer: 32 * 1024 * 1024 });
 }
+function checkExports(native) {
+  const prebuilt = resolve(tools, '../../ndk/30.0.16248370/toolchains/llvm/prebuilt');
+  const nm = join(prebuilt, readdirSync(prebuilt, { withFileTypes: true }).find(item => item.isDirectory()).name,
+    'bin', process.platform === 'win32' ? 'llvm-nm.exe' : 'llvm-nm');
+  const names = execFileSync(nm, ['-D', '--defined-only', '-j', '-'], { input: native, encoding: 'utf8' });
+  const methods = ['configure', 'configureGrpcCa', 'configureSekaiBpm', 'configureSekaiFlow',
+    'configureSekaiLife', 'nativeStatus', 'setSekaiFocused'];
+  const prefix = 'Java_net_ryuya_1dev_legacygametools_nativebridge_NativeBindings_';
+  const expected = ['native_init', ...methods.map(name => prefix + name)];
+  requireCondition(names.trim().split(/\s+/).sort().join(' ') === expected.sort().join(' '), 'Unexpected native exports');
+}
 function validate(apk) {
   const badging = capture(join(tools, 'aapt2'), 'dump', 'badging', apk);
   requireCondition(badging.includes("package: name='net.ryuya_dev.legacygametools'") &&
@@ -37,6 +48,7 @@ function validate(apk) {
   requireCondition(scopes.join(',') === ['com.bushiroad.d4djddedition', 'com.sega.pjsekai.re'].sort().join(','), 'Unexpected scope');
   const native = member(apk, 'lib/arm64-v8a/liblegacycompat.so');
   requireCondition(native.subarray(0, 6).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1])) && native.readUInt16LE(18) === 183, 'Expected arm64 ELF');
+  checkExports(native);
   const offset = Number(native.readBigUInt64LE(32));
   const stride = native.readUInt16LE(54), count = native.readUInt16LE(56);
   for (let i = 0; i < count; i++) {
@@ -44,8 +56,13 @@ function validate(apk) {
     if (native.readUInt32LE(header) === 1)
       requireCondition(native.readBigUInt64LE(header + 48) >= 16384n, 'Native ELF requires 16KiB alignment');
   }
-  for (const name of ['APP_LICENSE.txt', 'THIRD_PARTY_NOTICES.txt', 'Apache-2.0.txt', 'LIBCXX-NOTICE.txt'])
+  for (const name of ['APP_LICENSE.txt', 'THIRD_PARTY_NOTICES.txt', 'LICENSE_INDEX.tsv', 'LIBCXX-NOTICE.txt'])
     requireCondition(member(apk, 'assets/' + name).toString().trim().length > 0, 'Missing license: ' + name);
+  const notices = member(apk, 'assets/THIRD_PARTY_NOTICES.txt').toString();
+  const apache = readFileSync(join(root, 'third_party/Apache-2.0.txt'), 'utf8');
+  requireCondition(!capture('unzip', '-Z1', apk).split(/\r?\n/).includes('assets/Apache-2.0.txt') &&
+    notices.split('===== Apache-2.0.txt =====\n\n' + apache).length === 2 &&
+    !notices.includes('===== FLATBUFFERS-'), 'Expected one shared Apache-2.0 license section');
   run(join(tools, 'zipalign'), '-c', '-P', '16', '4', apk);
 }
 

@@ -34,10 +34,7 @@
     public static final ** CREATOR;
 }
 
-# DexKit JNI (libdexkit.so) から参照される native メソッドを保持
--keep class org.luckypray.dexkit.** {
-    native <methods>;
-}
+# DexKit の JNI 境界は AAR 付属の保持ルールに従う。
 
 # compileOnly 依存に対する警告抑止
 -dontwarn io.github.libxposed.**

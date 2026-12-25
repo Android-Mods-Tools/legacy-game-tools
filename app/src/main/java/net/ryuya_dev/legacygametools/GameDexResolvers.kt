@@ -1,6 +1,7 @@
 package net.ryuya_dev.legacygametools
 
 import android.content.Context
+import android.content.pm.PackageInfo
 
 /**
  * LegacyGameTools の機能別 DexKit リゾルバー群。
@@ -13,30 +14,31 @@ internal object GameDexResolvers {
 
     /** キャッシュ照会結果。 */
     internal sealed class CachedFocusResult {
-        data object Miss : CachedFocusResult()
+        data class Miss(val resolution: DexFeatureCache.Resolution) : CachedFocusResult()
         data object Missing : CachedFocusResult()
-        data class Ready(val bindings: UnityFocusBindings) : CachedFocusResult()
+        data class Ready(val bindings: UnityFocusBindings, val key: String) : CachedFocusResult()
     }
 
-    /** キャッシュからのみ高速に Unity フォーカス通知メソッドを照会する（メインスレッド安全）。 */
-    fun lookupUnityFocusCached(context: Context): CachedFocusResult =
-        when (val lookup = DexFeatureCache.lookupCached(context, FEATURE_UNITY_WINDOW_FOCUS)) {
-            DexFeatureCache.CacheLookup.Miss -> CachedFocusResult.Miss
-            DexFeatureCache.CacheLookup.HitMissing -> CachedFocusResult.Missing
-            is DexFeatureCache.CacheLookup.HitReady -> {
-                val cls = lookup.bindings["class"]
-                val method = lookup.bindings["method"]
-                if (cls != null && method != null) {
-                    CachedFocusResult.Ready(UnityFocusBindings(cls, method))
-                } else {
-                    CachedFocusResult.Missing
-                }
-            }
+    fun lookupUnityFocusCached(context: Context, info: PackageInfo): CachedFocusResult {
+        val lookup = DexFeatureCache.lookupCached(context, FEATURE_UNITY_WINDOW_FOCUS, info)
+            ?: return CachedFocusResult.Missing
+        val entry = lookup.entry ?: return CachedFocusResult.Miss(lookup.resolution)
+        if (entry.state != DexFeatureCache.STATE_READY) return CachedFocusResult.Missing
+        val playerClass = entry.bindings["class"]
+        val method = entry.bindings["method"]
+        if (playerClass.isNullOrBlank() || method.isNullOrBlank()) {
+            DexFeatureCache.invalidate(context, lookup.resolution.key)
+            return CachedFocusResult.Missing
         }
+        return CachedFocusResult.Ready(UnityFocusBindings(playerClass, method), lookup.resolution.key)
+    }
 
-    /** 機能: unity_window_focus（バックグラウンドスレッドからの DexKit 解析・キャッシュ保存用） */
-    fun resolveUnityFocus(context: Context): UnityFocusBindings? {
-        val raw = DexFeatureCache.resolve(context, FEATURE_UNITY_WINDOW_FOCUS) { bridge ->
+    fun resolveUnityFocus(
+        context: Context,
+        resolution: DexFeatureCache.Resolution,
+        isCurrent: () -> Boolean,
+    ): UnityFocusBindings? {
+        val raw = DexFeatureCache.resolve(context, resolution, isCurrent) { bridge ->
             val method = bridge.findMethod {
                 searchPackages("com.unity3d.player")
                 matcher {

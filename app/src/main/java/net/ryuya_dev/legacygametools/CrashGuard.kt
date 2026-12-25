@@ -3,11 +3,13 @@ package net.ryuya_dev.legacygametools
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
+import android.content.pm.PackageInfo
 import android.os.Build
 import android.os.Process
 import android.util.Log
 import dev.ryuya.xposedkit.CrashGuardPolicy
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Properties
@@ -38,7 +40,9 @@ internal object CrashGuard {
         val disabled: Boolean = false,
         val resetEpoch: Long = 0L,
         val lastAttemptAtMs: Long = 0L,
+        val tracked: Boolean = false,
         val lastPid: Int = 0,
+        val lastPidStartedAtMs: Long = 0L,
         val lastExitTimestamp: Long = 0L,
         val inFlight: Boolean = false,
     )
@@ -115,12 +119,15 @@ internal object CrashGuard {
         val withinWindow = base.lastAttemptAtMs <= 0L ||
             (nowMs >= base.lastAttemptAtMs && (nowMs - base.lastAttemptAtMs) <= STRIKE_WINDOW_MS)
         val baseConfirmed = if (withinWindow) base.confirmedStrikes else 0
-        val priorInFlight = withinWindow && base.inFlight
+        val priorInFlight = base.tracked && withinWindow && base.inFlight
 
         // 長時間稼働した後のクラッシュも拾うため、起動時刻と終了時刻は別々に判定する。
-        val matchedExit = if (base.lastPid > 0 && base.lastPid != currentPid) {
+        val matchedExit = if (
+            base.tracked && base.lastPidStartedAtMs > 0 && base.lastPid > 0 && base.lastPid != currentPid
+        ) {
             exits.filter {
-                it.pid == base.lastPid && (base.lastExitTimestamp <= 0L || it.timestampMs > base.lastExitTimestamp)
+                it.pid == base.lastPid && it.timestampMs >= base.lastPidStartedAtMs &&
+                    it.timestampMs > base.lastExitTimestamp && it.timestampMs <= nowMs
             }.maxByOrNull { it.timestampMs }
         } else {
             null
@@ -130,7 +137,7 @@ internal object CrashGuard {
         val previousCrashDelta = when {
             matchedExit != null && isCrashExit(matchedExit) -> {
                 val timestamp = matchedExit.timestampMs
-                val exitWithinWindow = timestamp <= 0L || nowMs < timestamp || nowMs - timestamp <= STRIKE_WINDOW_MS
+                val exitWithinWindow = nowMs - timestamp <= STRIKE_WINDOW_MS
                 if (exitWithinWindow) 1 else 0
             }
             matchedExit != null && isBenignExit(matchedExit) -> 0
@@ -144,7 +151,9 @@ internal object CrashGuard {
             strikes = if (allowed) confirmedStrikes + 1 else confirmedStrikes,
             disabled = !allowed,
             lastAttemptAtMs = nowMs,
-            lastPid = if (currentPid > 0) currentPid else base.lastPid,
+            tracked = allowed,
+            lastPid = currentPid,
+            lastPidStartedAtMs = nowMs,
             lastExitTimestamp = nextLastExitTimestamp,
             inFlight = allowed,
         )
@@ -168,52 +177,59 @@ internal object CrashGuard {
         )
     }
 
-    fun hostSignature(context: Context): String {
-        val fp = runCatching { Build.FINGERPRINT }.getOrNull().orEmpty()
-        val hostCode = runCatching {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
-        }.getOrDefault(0L)
-        return "$fp|${context.packageName}|$hostCode"
-    }
+    // 無効時には過去の確定済みの回数とブロックを維持し、今回の終了理由は次回参照しない。
+    internal fun untracked(current: State): State = current.copy(
+        tracked = false,
+        strikes = current.confirmedStrikes,
+        inFlight = false,
+        lastPid = 0,
+        lastPidStartedAtMs = 0L,
+    )
 
     @Synchronized
-    fun beginAttempt(
-        context: Context,
-        moduleVersion: Int = BuildConfig.VERSION_CODE,
-        resetEpoch: Long = 0L,
-        nowMs: Long = System.currentTimeMillis(),
-    ): Boolean {
+    fun markUntracked(context: Context): Boolean {
         val file = File(context.filesDir, FILE_NAME)
-        val signature = hostSignature(context)
+        val current = readState(file)
+        val next = untracked(current)
+        return next == current || writeState(file, next)
+    }
+
+    fun hostSignature(context: Context, info: PackageInfo): String =
+        "${Build.FINGERPRINT}|${context.packageName}|${info.longVersionCode}"
+
+    enum class Attempt { ALLOWED, BLOCKED, SAVE_FAILED }
+
+    @Synchronized
+    fun beginAttempt(context: Context, signature: String, resetEpoch: Long): Attempt {
+        val file = File(context.filesDir, FILE_NAME)
         val current = readState(file)
         val (allowed, next) = evaluateBegin(
             current = current,
-            moduleVersion = moduleVersion,
+            moduleVersion = BuildConfig.VERSION_CODE,
             hostSignature = signature,
             resetEpoch = resetEpoch,
-            nowMs = nowMs,
             currentPid = Process.myPid(),
-            exits = collectExitRecords(context),
+            exits = if (current.tracked) collectExitRecords(context) else emptyList(),
         )
-        if (next != current) writeState(file, next)
-        if (!allowed) {
-            logWarn("CRASH_GUARD_BLOCKED package=${context.packageName} module=$moduleVersion strikes=${next.strikes}")
-        }
-        return allowed
+        // 試行を記録できない状態で、保護のないフックを開始しない。
+        return saveAttempt(file, current, allowed, next)
     }
 
+    internal fun saveAttempt(file: File, current: State, allowed: Boolean, next: State): Attempt {
+        if (next != current && !writeState(file, next)) return Attempt.SAVE_FAILED
+        if (allowed) return Attempt.ALLOWED
+        logWarn("CRASH_GUARD_BLOCKED strikes=${next.strikes}")
+        return Attempt.BLOCKED
+    }
+
+    fun markHealthy(context: Context, signature: String, resetEpoch: Long): Boolean =
+        markHealthy(File(context.filesDir, FILE_NAME), signature, resetEpoch, Process.myPid())
+
     @Synchronized
-    fun markHealthy(
-        context: Context,
-        moduleVersion: Int = BuildConfig.VERSION_CODE,
-        resetEpoch: Long = 0L,
-    ) {
-        val file = File(context.filesDir, FILE_NAME)
-        val signature = hostSignature(context)
+    internal fun markHealthy(file: File, signature: String, resetEpoch: Long, pid: Int): Boolean {
         val current = readState(file)
         val effectiveEpoch = if (resetEpoch > 0L) resetEpoch else current.resetEpoch
-        writeState(file, evaluateHealthy(moduleVersion, signature, effectiveEpoch, current, Process.myPid()))
+        return writeState(file, evaluateHealthy(BuildConfig.VERSION_CODE, signature, effectiveEpoch, current, pid))
     }
 
     internal fun readState(file: File): State {
@@ -223,13 +239,16 @@ internal object CrashGuard {
             FileInputStream(file).use { props.load(it) }
             val strikes = props.getProperty("strikes", "0").toIntOrNull() ?: 0
             val disabled = props.getProperty("disabled", "false").toBoolean()
+            val started = props.getProperty("lastAttemptAtMs")?.toLongOrNull() ?: 0L
             State(
                 moduleVersion = props.getProperty("moduleVersion", "0").toIntOrNull() ?: 0,
                 hostSignature = props.getProperty("hostSignature", ""),
                 strikes = strikes,
                 disabled = disabled,
                 resetEpoch = props.getProperty("resetEpoch", "0").toLongOrNull() ?: 0L,
-                lastAttemptAtMs = props.getProperty("lastAttemptAtMs", "0").toLongOrNull() ?: 0L,
+                lastAttemptAtMs = started,
+                tracked = props.getProperty("tracked")?.toBoolean() ?: (started > 0L && !disabled),
+                lastPidStartedAtMs = props.getProperty("lastPidStartedAtMs")?.toLongOrNull() ?: started,
                 lastPid = props.getProperty("lastPid")?.toIntOrNull() ?: 0,
                 lastExitTimestamp = props.getProperty("lastExitTimestamp")?.toLongOrNull() ?: 0L,
                 inFlight = props.getProperty("inFlight")?.toBoolean() ?: (strikes > 0 && !disabled),
@@ -243,7 +262,11 @@ internal object CrashGuard {
      * 一時ファイルへの書込・fd.sync()・原子リネームで永続化する。
      * リネーム失敗や I/O 例外は警告ログへ記録する。
      */
-    internal fun writeState(file: File, state: State): Boolean {
+    internal fun writeState(
+        file: File,
+        state: State,
+        sync: (FileDescriptor) -> Unit = FileDescriptor::sync,
+    ): Boolean {
         return runCatching {
             val parent = file.parentFile
             if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
@@ -257,30 +280,35 @@ internal object CrashGuard {
                 setProperty("disabled", state.disabled.toString())
                 setProperty("resetEpoch", state.resetEpoch.toString())
                 setProperty("lastAttemptAtMs", state.lastAttemptAtMs.toString())
+                setProperty("tracked", state.tracked.toString())
+                setProperty("lastPidStartedAtMs", state.lastPidStartedAtMs.toString())
                 setProperty("lastPid", state.lastPid.toString())
                 setProperty("lastExitTimestamp", state.lastExitTimestamp.toString())
                 setProperty("inFlight", state.inFlight.toString())
             }
-            val temp = File(file.parentFile, "${file.name}.${System.nanoTime()}.tmp")
-            FileOutputStream(temp).use { fos ->
-                props.store(fos, "LegacyGameTools CrashGuard")
-                fos.flush()
-                fos.fd.sync()
+            val temp = File.createTempFile("${file.name}.", ".tmp", file.absoluteFile.parentFile)
+            try {
+                FileOutputStream(temp).use { fos ->
+                    props.store(fos, "起動時のクラッシュ保護")
+                    fos.flush()
+                    sync(fos.fd)
+                }
+                temp.renameTo(file).also { saved ->
+                    if (!saved) logWarn("CRASH_GUARD_RENAME_FAILED to=${file.absolutePath}")
+                }
+            } finally {
+                if (temp.exists() && !temp.delete()) logWarn("CRASH_GUARD_TEMP_DELETE_FAILED")
             }
-            if (!temp.renameTo(file)) {
-                logWarn("CRASH_GUARD_RENAME_FAILED from=${temp.absolutePath} to=${file.absolutePath}")
-                temp.delete()
-                return@runCatching false
-            }
-            true
         }.onFailure { error ->
             logWarn("CRASH_GUARD_WRITE_FAILED file=${file.absolutePath}", error)
         }.getOrDefault(false)
     }
 
     private fun logWarn(message: String, error: Throwable? = null) {
-        runCatching {
+        try {
             if (error != null) Log.w(TAG, message, error) else Log.w(TAG, message)
+        } catch (_: RuntimeException) {
+            // ログ機能が使えない環境でも保存の成否を呼び出し元へ返す。
         }
     }
 }

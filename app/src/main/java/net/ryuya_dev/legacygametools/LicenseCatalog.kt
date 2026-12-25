@@ -1,10 +1,36 @@
 package net.ryuya_dev.legacygametools
 
+import java.io.Reader
+
+internal const val NOTICES = "THIRD_PARTY_NOTICES.txt"
+internal const val NDK_NOTICE = "LIBCXX-NOTICE.txt"
+
+internal data class LicenseText(val asset: String, val start: Int = 0, val end: Int? = null) {
+    fun read(open: (String) -> Reader): String = open(asset).use { reader ->
+        val limit = end ?: return@use reader.readText()
+        require(start >= 0 && limit > start)
+        var remaining = start.toLong()
+        while (remaining > 0) {
+            val skipped = reader.skip(remaining)
+            require(skipped > 0)
+            remaining -= skipped
+        }
+        val chars = CharArray(limit - start)
+        var offset = 0
+        while (offset < chars.size) {
+            val count = reader.read(chars, offset, chars.size - offset)
+            require(count > 0)
+            offset += count
+        }
+        chars.concatToString()
+    }
+}
+
 internal data class LicenseEntry(
     val id: String,
     val title: String,
     val license: String,
-    val body: String,
+    val body: LicenseText,
     val version: String = "",
     val notice: String = "",
     val reference: Boolean = false,
@@ -15,62 +41,47 @@ internal data class LicenseEntry(
         listOf(title, id, license, version).any { it.contains(query.trim(), ignoreCase = true) }
 }
 
-private val heading = Regex("""(?m)^===== ([^\r\n]+\.txt) =====\n\n""")
+/** 本文の位置と帰属情報のみを保持し、画面や読み込み用の関数は保持しない。 */
+internal object LicenseCatalog {
+    private var cached: List<LicenseEntry>? = null
 
-// Gradle が付けた区切りだけを除き、本文中の空行や末尾の改行は保持する。
-internal fun parseLicenses(app: String, read: (String) -> String): List<LicenseEntry> {
-    val source = read("THIRD_PARTY_NOTICES.txt").replace("\r\n", "\n")
-    val headings = heading.findAll(source).toList()
-    require(headings.isNotEmpty())
-    val texts = headings.mapIndexed { index, match ->
-        val end = headings.getOrNull(index + 1)?.range?.first?.minus(1) ?: source.length
-        match.groupValues[1] to source.substring(match.range.last + 1, end)
-    }.toMap()
-    val index = source.substring(0, headings.first().range.first).trimEnd()
-    val blocks = index.split("\n\n")
+    @Synchronized
+    fun load(app: String, open: (String) -> Reader): List<LicenseEntry> =
+        cached?.takeIf { it.first().title == app } ?: parseLicenses(app, open).also { cached = it }
+}
+
+internal fun parseLicenses(app: String, open: (String) -> Reader): List<LicenseEntry> {
+    val ranges = open("LICENSE_INDEX.tsv").useLines { lines ->
+        lines.associate { row ->
+            val fields = row.split('\t')
+            require(fields.size == 3)
+            val name = fields[0]
+            val asset = if (name.startsWith("$NDK_NOTICE#")) NDK_NOTICE else NOTICES
+            name to LicenseText(asset, fields[1].toInt(), fields[2].toInt())
+        }
+    }
+    val blocks = ranges.getValue("catalog").read(open).trimEnd().split("\n\n")
     val intro = blocks.take(2).joinToString("\n\n")
-    val rows = blocks.drop(2)
-    val result = mutableListOf(LicenseEntry("project", app, "MIT", read("APP_LICENSE.txt")))
-    for (row in rows) {
+    val result = mutableListOf(LicenseEntry("project", app, "MIT", LicenseText("APP_LICENSE.txt")))
+    for (row in blocks.drop(2)) {
         val fields = row.lines()
         val coordinate = fields.first()
         val id = coordinate.substringBeforeLast(':')
         val version = coordinate.substringAfterLast(':')
-        require(fields.size >= 3 && id.contains(':') && version.isNotBlank())
+        require(fields.size == 4 && id.contains(':') && version.isNotBlank())
         val artifact = id.substringAfter(':')
-        val file = when (artifact) {
-            "dexkit" -> "DEXKIT-$version.txt"
-            "flatbuffers-java" -> "FLATBUFFERS-$version.txt"
-            "cxx" -> "LIBCXX-$version.txt"
-            "kotlin-stdlib" -> "KOTLIN-$version.txt"
-            "xposed-runtime-kit" -> "XPOSED-RUNTIME-KIT-$version.txt"
-            else -> "Apache-2.0.txt"
-        }
         result += LicenseEntry(
             id, if (artifact == "cxx") "LLVM libc++" else artifact,
-            fields[1], texts.getValue(file), version,
-            notice = "$intro\n\n$row",
+            fields[1], ranges.getValue(fields[3]), version,
+            notice = "$intro\n\n$coordinate\n${fields[1]}\n${fields[2]}",
             reference = id == "io.github.libxposed:api",
         )
     }
     require(result.size > 1)
-
-    // 大きな帰属通知はクリップボードの転送上限を超えないように段落単位で分ける。
-    val notices = read("LIBCXX-NOTICE.txt")
-    var start = 0
-    var part = 1
-    while (start < notices.length) {
-        val limit = minOf(start + 180_000, notices.length)
-        val end = if (limit == notices.length) limit else {
-            val boundary = notices.lastIndexOf("\n\n", limit - 2)
-            if (boundary >= start) boundary + 2 else limit
+    for ((name, text) in ranges) {
+        if (text.asset == NDK_NOTICE) {
+            result += LicenseEntry(name, "LLVM libc++ · ${name.substringAfter('#')}", "Notice", text)
         }
-        result += LicenseEntry(
-            "LIBCXX-NOTICE.txt#$part", "LLVM libc++ · $part", "Notice",
-            notices.substring(start, end),
-        )
-        start = end
-        part++
     }
     return result
 }

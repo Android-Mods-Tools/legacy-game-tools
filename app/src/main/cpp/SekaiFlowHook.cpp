@@ -1,6 +1,7 @@
 #include "SekaiFlowHook.h"
 
 #include "ElfIdentity.h"
+#include "FlowHooks.h"
 #include "SekaiFlowPolicy.h"
 #include <android/log.h>
 #include <atomic>
@@ -55,14 +56,16 @@ StopVoice stopVoice = nullptr;
 InstallHook installHook = nullptr;
 RemoveHook removeHook = nullptr;
 uintptr_t imageBase = 0;
-std::atomic<bool> titleEnabled{false}, transitionEnabled{false}, installed{false};
-// TitleController is a singleton; all of these callbacks run on Unity's main thread.
-// This state stores no managed pointers and resets for every scheduled title call.
+std::atomic<bool> titleEnabled{false}, transitionEnabled{false};
+bool installationFinished = false;
+// タイトルのコールバックは Unity のメインスレッドで実行される。
+// 管理対象ポインターは保持せず、タイトルの予約ごとに状態を初期化する。
 bool titleSkipped = false;
 bool titleInputLogged = false;
 bool titleInputArmed = false;
 std::atomic<bool> focused{false};
 std::mutex installMutex;
+bool titleRequested = false, transitionRequested = false;
 
 int state(void *controller) {
   int value;
@@ -71,11 +74,12 @@ int state(void *controller) {
 }
 
 void click(void *controller, const void *method) {
+  if (!titleEnabled.load()) return originalClick(controller, method);
   const int before = controller ? state(controller) : -1;
-  const bool skip = installed.load() && titleEnabled.load() && canSkipTitle(before);
+  const bool skip = canSkipTitle(before);
   if (skip && !titleSkipped) {
     titleSkipped = true;
-    // Complete only the title-voice gate. Authentication and asset readiness remain native.
+    // タイトル音声の待機だけを終え、認証やアセット準備はゲームに任せる。
     if (soundHandle) {
       if (void *sound = handleTarget(soundHandle)) {
         stopVoice(sound, titlePlayback, false, nullptr);
@@ -85,14 +89,14 @@ void click(void *controller, const void *method) {
     __android_log_print(ANDROID_LOG_INFO, kTag, "sekai_title_tap_skipped");
   }
   originalClick(controller, method);
-  // Native first tap ends the opening animation; use its normal second-stage action
-  // immediately, so one physical tap advances. Native code disables the title button.
+  // 最初のタップで演出が終了した場合は、ゲーム本来の次の処理まで進める。
   if (skip && needsSecondClick(before, state(controller))) {
     originalClick(controller, method);
   }
 }
 
 void schedule(void *controller, float delay, void *onPlay, void *onFinish, const void *method) {
+  if (!titleEnabled.load()) return originalSchedule(controller, delay, onPlay, onFinish, method);
   if (titleHandle) {
     freeHandle(titleHandle);
   }
@@ -100,7 +104,7 @@ void schedule(void *controller, float delay, void *onPlay, void *onFinish, const
     freeHandle(soundHandle);
   }
   soundHandle = 0;
-  titleHandle = titleEnabled.load() ? newWeak(controller, false) : 0;
+  titleHandle = newWeak(controller, false);
   titleSkipped = false;
   titleInputLogged = false;
   titleInputArmed = false;
@@ -109,6 +113,7 @@ void schedule(void *controller, float delay, void *onPlay, void *onFinish, const
 }
 
 void finish(void *controller, const void *method) {
+  if (!titleEnabled.load()) return originalFinishCall(controller, method);
   if (titleHandle && handleTarget(titleHandle) == controller) {
     freeHandle(titleHandle);
     titleHandle = 0;
@@ -122,7 +127,7 @@ void finish(void *controller, const void *method) {
 
 void eventUpdate(void *eventSystem, const void *method) {
   originalEventUpdate(eventSystem, method);
-  if (!installed.load() || !titleEnabled.load() || !focused.load() || !titleHandle ||
+  if (!titleEnabled.load() || !focused.load() || !titleHandle ||
       titleSkipped) {
     return;
   }
@@ -151,8 +156,8 @@ void eventUpdate(void *eventSystem, const void *method) {
 }
 
 void delayedVoice(void *closure, const void *method) {
-  // A title call scheduled before the tap must not start after login begins.
-  if (installed.load() && titleEnabled.load() && titleSkipped) {
+  // タップ前に予約されたタイトル音声をログイン開始後に再生しない。
+  if (titleEnabled.load() && titleSkipped) {
     return;
   }
   originalDelayedVoice(closure, method);
@@ -163,7 +168,7 @@ void delayedVoice(void *closure, const void *method) {
   const uintptr_t caller =
       reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
   const uint32_t playback = originalPlayVoice(sound, cue, volume, onPlay, onFinish, method);
-  if (installed.load() && titleEnabled.load() && titleHandle && !titleSkipped &&
+  if (titleEnabled.load() && titleHandle && !titleSkipped &&
       caller == imageBase + 0x16633cc) {
     if (soundHandle) {
       freeHandle(soundHandle);
@@ -180,7 +185,7 @@ void delayedVoice(void *closure, const void *method) {
   const uintptr_t caller =
       reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
   const auto timing =
-      liveTiming(installed.load() && transitionEnabled.load(), caller, imageBase, delay, duration);
+      liveTiming(transitionEnabled.load(), caller, imageBase, delay, duration);
   if (timing.delay != delay) {
     __android_log_print(ANDROID_LOG_INFO, kTag,
                         "sekai_live_white_hold_removed delay=%.3f duration=%.3f", timing.delay,
@@ -204,17 +209,16 @@ constexpr Contract kContracts[] = {
     {kStopVoice, {0xf9401800, 0xb4000080, 0x12000042, 0xaa1f03e3}},
 };
 
-bool supported(const dl_phdr_info &info) {
-  if (buildId(info) != kBuildId) {
-    return false;
-  }
+bool supported(const dl_phdr_info &info, bool fadeOnly) {
   for (const auto &contract : kContracts) {
+    if ((contract.address == kFade) != fadeOnly) continue;
     if (!executableRange(info, contract.address, sizeof(contract.words)) ||
         std::memcmp(reinterpret_cast<void *>(info.dlpi_addr + contract.address), contract.words,
                     sizeof(contract.words)) != 0) {
       return false;
     }
   }
+  if (!fadeOnly) return true;
   for (auto [offset, instruction] : {std::pair{uintptr_t{0x16b4850}, uint32_t{0x9405cc61}},
                                      std::pair{uintptr_t{0x16b4cc0}, uint32_t{0x9405cb45}}}) {
     if (!executableRange(info, offset, 4) ||
@@ -229,66 +233,50 @@ int inspect(dl_phdr_info *info, size_t, void *) {
   if (!info->dlpi_name || !std::string_view(info->dlpi_name).ends_with("libil2cpp.so")) {
     return 0;
   }
-  if (!supported(*info)) {
+  const bool knownBuild = buildId(*info) == kBuildId;
+  const bool title = knownBuild && titleRequested && supported(*info, false);
+  const bool transition = knownBuild && transitionRequested && supported(*info, true);
+  if (!title && !transition) {
     __android_log_print(ANDROID_LOG_WARN, kTag, "sekai_flow_unsupported_binary");
     return 1;
   }
   imageBase = info->dlpi_addr;
-  newWeak = reinterpret_cast<NewWeak>(imageBase + 0x12bc638);
-  handleTarget = reinterpret_cast<HandleTarget>(imageBase + 0x12bc640);
-  freeHandle = reinterpret_cast<FreeHandle>(imageBase + 0x12bc688);
-  touchCount = reinterpret_cast<TouchCount>(imageBase + 0x2f99254);
-  getTouch = reinterpret_cast<GetTouch>(imageBase + 0x2f98d8c);
-  mouseDown = reinterpret_cast<MouseDown>(imageBase + 0x2f98d0c);
-  finishCall = reinterpret_cast<Callback>(imageBase + kFinishCall);
-  stopVoice = reinterpret_cast<StopVoice>(imageBase + kStopVoice);
-  void *targets[] = {reinterpret_cast<void *>(imageBase + kClick),
-                     reinterpret_cast<void *>(imageBase + kSchedule),
-                     reinterpret_cast<void *>(imageBase + kDelayedVoice),
-                     reinterpret_cast<void *>(imageBase + kFade),
-                     reinterpret_cast<void *>(imageBase + kEventUpdate),
-                     reinterpret_cast<void *>(imageBase + kFinishCall),
-                     reinterpret_cast<void *>(imageBase + kPlayVoice)};
-  void *replacements[] = {
-      reinterpret_cast<void *>(click),        reinterpret_cast<void *>(schedule),
-      reinterpret_cast<void *>(delayedVoice), reinterpret_cast<void *>(fade),
-      reinterpret_cast<void *>(eventUpdate),  reinterpret_cast<void *>(finish),
-      reinterpret_cast<void *>(playVoice)};
-  void **originals[] = {reinterpret_cast<void **>(&originalClick),
-                        reinterpret_cast<void **>(&originalSchedule),
-                        reinterpret_cast<void **>(&originalDelayedVoice),
-                        reinterpret_cast<void **>(&originalFade),
-                        reinterpret_cast<void **>(&originalEventUpdate),
-                        reinterpret_cast<void **>(&originalFinishCall),
-                        reinterpret_cast<void **>(&originalPlayVoice)};
-  size_t done = 0;
-  for (; done < 7; ++done) {
-    if (installHook(targets[done], replacements[done], originals[done]) != 0) {
-      break;
-    }
+  if (title) {
+    newWeak = reinterpret_cast<NewWeak>(imageBase + 0x12bc638);
+    handleTarget = reinterpret_cast<HandleTarget>(imageBase + 0x12bc640);
+    freeHandle = reinterpret_cast<FreeHandle>(imageBase + 0x12bc688);
+    touchCount = reinterpret_cast<TouchCount>(imageBase + 0x2f99254);
+    getTouch = reinterpret_cast<GetTouch>(imageBase + 0x2f98d8c);
+    mouseDown = reinterpret_cast<MouseDown>(imageBase + 0x2f98d0c);
+    finishCall = reinterpret_cast<Callback>(imageBase + kFinishCall);
+    stopVoice = reinterpret_cast<StopVoice>(imageBase + kStopVoice);
   }
-  if (done != 7) {
-    while (done > 0) {
-      removeHook(targets[--done]);
-    }
-    __android_log_print(ANDROID_LOG_WARN, kTag, "sekai_flow_hook_failed");
-    return 1;
-  }
-  installed.store(true);
-  __android_log_print(ANDROID_LOG_INFO, kTag, "sekai_flow_ready");
+  const auto binding = [](uintptr_t offset, auto replacement, auto &original) {
+    return Hook{reinterpret_cast<void *>(imageBase + offset), reinterpret_cast<void *>(replacement),
+                reinterpret_cast<void **>(&original)};
+  };
+  const FlowHooks hooks{
+      {binding(kClick, click, originalClick),
+       binding(kSchedule, schedule, originalSchedule),
+       binding(kDelayedVoice, delayedVoice, originalDelayedVoice),
+       binding(kEventUpdate, eventUpdate, originalEventUpdate),
+       binding(kFinishCall, finish, originalFinishCall),
+       binding(kPlayVoice, playVoice, originalPlayVoice)},
+      {binding(kFade, fade, originalFade)}};
+  const auto result = hooks.install(title, transition, installHook, removeHook);
+  titleEnabled.store(result.title);
+  transitionEnabled.store(result.fade);
+  __android_log_print(ANDROID_LOG_INFO, kTag, "sekai_flow_ready title=%d fade=%d",
+                      result.title, result.fade);
   return 1;
 }
 
 void tryInstall() {
-  if ((!titleEnabled.load() && !transitionEnabled.load()) || installed.load() || !installHook) {
-    return;
-  }
   std::lock_guard lock(installMutex);
-  if (!installed.load()) {
-    dl_iterate_phdr(inspect, nullptr);
-  }
+  if ((!titleRequested && !transitionRequested) || installationFinished || !installHook) return;
+  if (dl_iterate_phdr(inspect, nullptr) != 0) installationFinished = true;
 }
-} // namespace
+} // 名前空間
 
 void setHookApi(InstallHook install, RemoveHook remove) {
   installHook = install;
@@ -300,8 +288,11 @@ void setFocused(bool value) {
 }
 
 void configure(bool titleTap, bool fastTransition) {
-  titleEnabled.store(titleTap);
-  transitionEnabled.store(fastTransition);
+  {
+    std::lock_guard lock(installMutex);
+    titleRequested = titleTap;
+    transitionRequested = fastTransition;
+  }
   tryInstall();
 }
 void libraryLoaded(const char *name, void *) {
@@ -309,4 +300,4 @@ void libraryLoaded(const char *name, void *) {
     tryInstall();
   }
 }
-} // namespace legacy::sekai::flow
+} // 名前空間 legacy::sekai::flow

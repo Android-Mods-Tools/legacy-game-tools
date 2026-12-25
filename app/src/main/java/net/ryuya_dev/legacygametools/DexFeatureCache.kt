@@ -3,6 +3,7 @@ package net.ryuya_dev.legacygametools
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
@@ -21,6 +22,7 @@ import org.luckypray.dexkit.DexKitBridge
 internal object DexFeatureCache {
     private const val TAG = "LegacyGameTools"
     const val METHOD_READ = "dexkit_cache_read"
+    const val METHOD_INVALIDATE = "dexkit_cache_invalidate"
     const val METHOD_WRITE = "dexkit_cache_write"
     const val KEY_CACHE_KEY = "dexkit_cache_key"
     const val KEY_HIT = "dexkit_hit"
@@ -40,12 +42,9 @@ internal object DexFeatureCache {
 
     internal data class CachedEntry(val state: String, val bindings: Map<String, String>)
 
-    /** キャッシュ照会結果（未ヒット / 解決済みヒット / 未検出ヒットを区別する）。 */
-    internal sealed class CacheLookup {
-        data object Miss : CacheLookup()
-        data class HitReady(val bindings: Map<String, String>) : CacheLookup()
-        data object HitMissing : CacheLookup()
-    }
+    /** 起動時に一度だけ取得した APK とキーを解析ワーカーへ渡す。 */
+    data class Resolution(val apk: File, val key: String, val feature: String)
+    data class CacheLookup(val resolution: Resolution, val entry: CachedEntry?)
 
     private val memory = ConcurrentHashMap<String, CachedEntry>()
     @Volatile private var moduleInfo: ApplicationInfo? = null
@@ -138,6 +137,11 @@ internal object DexFeatureCache {
         return key.substring(0, second + 1)
     }
 
+    internal fun isCurrentKey(key: String): Boolean {
+        val prefix = extractPackageFeaturePrefix(key) ?: return false
+        return key.startsWith("$prefix$CACHE_SCHEMA_VERSION|${BuildConfig.VERSION_CODE}|")
+    }
+
     /** ConfigProvider の METHOD_WRITE 入力を検証し、不正な state・サイズ超過・他ゲーム汚染を防ぐ。 */
     internal fun isValidWritePayload(
         callerPackage: String,
@@ -150,7 +154,7 @@ internal object DexFeatureCache {
         if (key.isEmpty() || key.length > MAX_CACHE_KEY_LENGTH) return false
         if (key.contains('\n') || key.contains('\r')) return false
         if (!key.startsWith("$callerPackage|")) return false
-        if (extractPackageFeaturePrefix(key) == null) return false
+        if (!isCurrentKey(key)) return false
         if (state != STATE_READY && state != STATE_MISSING) return false
         if (keys.size != values.size || keys.size > MAX_BINDINGS_PER_ENTRY) return false
         if (state == STATE_MISSING && keys.isNotEmpty()) return false
@@ -173,16 +177,10 @@ internal object DexFeatureCache {
         return key.startsWith("$callerPackage|") && extractPackageFeaturePrefix(key) != null
     }
 
-    private fun buildContextCacheKey(context: Context, feature: String): Pair<File, String>? {
+    fun lookupCached(context: Context, feature: String, packageInfo: PackageInfo): CacheLookup? {
         val appInfo = context.applicationInfo
         val apk = appInfo.sourceDir?.let(::File)?.takeIf { it.isFile && it.canRead() }
             ?: return null
-        val pkgInfo = runCatching {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0)
-        }.getOrNull()
-        val hostVersionCode = pkgInfo?.longVersionCode ?: 0L
-        val lastUpdateTime = pkgInfo?.lastUpdateTime ?: 0L
         val splits = appInfo.splitSourceDirs?.filter { it.isNotBlank() }.orEmpty()
         val key = buildCacheKey(
             packageName = context.packageName,
@@ -190,47 +188,31 @@ internal object DexFeatureCache {
             apkPath = apk.path,
             apkLength = apk.length(),
             apkLastModified = apk.lastModified(),
-            hostVersionCode = hostVersionCode,
-            lastUpdateTime = lastUpdateTime,
+            hostVersionCode = packageInfo.longVersionCode,
+            lastUpdateTime = packageInfo.lastUpdateTime,
             splitSourceDirs = splits,
         )
-        return apk to key
+        val cached = memory[key] ?: readRemote(context, key)?.also { memory[key] = it }
+        return CacheLookup(Resolution(apk, key, feature), cached)
     }
 
-    /**
-     * キャッシュからのみ高速に機能解決結果を照会する（DexKit のネイティブロードや DEX 走査は行わない）。
-     * メインスレッドをブロックせずに起動時キャッシュヒット判定を行うために使用する。
-     */
-    fun lookupCached(context: Context, feature: String): CacheLookup {
-        val (_, key) = buildContextCacheKey(context, feature) ?: return CacheLookup.Miss
-        memory[key]?.let { cached ->
-            return if (cached.state == STATE_READY) CacheLookup.HitReady(cached.bindings)
-            else CacheLookup.HitMissing
-        }
-        readRemote(context, key)?.let { persisted ->
-            memory[key] = persisted
-            return if (persisted.state == STATE_READY) CacheLookup.HitReady(persisted.bindings)
-            else CacheLookup.HitMissing
-        }
-        return CacheLookup.Miss
+    fun invalidate(context: Context, key: String) {
+        memory.remove(key)
+        context.contentResolver.call(
+            ConfigProvider.URI, METHOD_INVALIDATE, context.packageName,
+            Bundle().apply { putString(KEY_CACHE_KEY, key) },
+        )
     }
 
-    /** 機能単位で DexKit 解析を実行または ConfigProvider 永続キャッシュから復元する（バックグラウンド実行前提）。 */
+    /** 照会済みの未解決項目だけを解析し、終了した世代の結果は破棄する。 */
     fun resolve(
         context: Context,
-        feature: String,
+        resolution: Resolution,
+        isCurrent: () -> Boolean,
         scan: (DexKitBridge) -> Map<String, String>?,
     ): Map<String, String>? {
-        val (apk, key) = buildContextCacheKey(context, feature) ?: return null
-
-        memory[key]?.let { cached ->
-            return cached.bindings.takeIf { cached.state == STATE_READY }
-        }
-        readRemote(context, key)?.let { persisted ->
-            memory[key] = persisted
-            return persisted.bindings.takeIf { persisted.state == STATE_READY }
-        }
-
+        if (!isCurrent()) return null
+        val (apk, key, feature) = resolution
         val entry = runCatching {
             loadNative(context)
             val found = DexKitBridge.create(apk.path).use { bridge ->
@@ -248,8 +230,19 @@ internal object DexFeatureCache {
             Log.w(TAG, "DEXKIT_FAILED feature=$feature ${error.javaClass.simpleName}: ${error.message}")
         }.getOrNull() ?: return null
 
+        return publish(key, entry, isCurrent) { writeRemote(context, key, entry, isCurrent) }
+    }
+
+    internal fun publish(
+        key: String,
+        entry: CachedEntry,
+        isCurrent: () -> Boolean,
+        persist: () -> Unit,
+    ): Map<String, String>? {
+        if (!isCurrent()) return null
+        persist()
+        if (!isCurrent()) return null
         memory[key] = entry
-        writeRemote(context, key, entry)
         return entry.bindings.takeIf { entry.state == STATE_READY }
     }
 
@@ -277,7 +270,7 @@ internal object DexFeatureCache {
         return CachedEntry(state, map)
     }
 
-    private fun writeRemote(context: Context, key: String, entry: CachedEntry) {
+    private fun writeRemote(context: Context, key: String, entry: CachedEntry, isCurrent: () -> Boolean) {
         runCatching {
             val client = context.contentResolver.acquireUnstableContentProviderClient(ConfigProvider.URI)
                 ?: return@runCatching
@@ -288,6 +281,7 @@ internal object DexFeatureCache {
                     keys.add(k)
                     values.add(v)
                 }
+                if (!isCurrent()) return@runCatching
                 client.call(
                     METHOD_WRITE,
                     context.packageName,
@@ -301,7 +295,7 @@ internal object DexFeatureCache {
             } finally {
                 client.close()
             }
-        }
+        }.onFailure { Log.w(TAG, "DEXKIT_CACHE_WRITE_FAILED", it) }
     }
 
     @Synchronized
@@ -324,6 +318,11 @@ internal object DexFeatureCache {
     }
 
     @Synchronized
+    fun invalidateInStore(context: Context, key: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove(key).apply()
+    }
+
+    @Synchronized
     fun writeToStore(context: Context, key: String, state: String, keys: List<String>, values: List<String>) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         writeToPreferences(prefs, key, state, keys, values)
@@ -340,14 +339,14 @@ internal object DexFeatureCache {
         keys: List<String>,
         values: List<String>,
     ): Boolean {
-        if (keys.size != values.size) return false
+        if (!isCurrentKey(key) || keys.size != values.size) return false
         if (state != STATE_READY && state != STATE_MISSING) return false
         val prefix = extractPackageFeaturePrefix(key) ?: return false
+        val existingKeys = prefs.all.keys
+        val obsolete = existingKeys.filter { it != key && it.startsWith(prefix) }
+        if (key !in existingKeys && existingKeys.size - obsolete.size >= MAX_STORED_ENTRIES) return false
         val edit = prefs.edit()
-        for (existing in prefs.all.keys) {
-            if (existing != key && existing.startsWith(prefix)) edit.remove(existing)
-        }
-        if (prefs.all.size >= MAX_STORED_ENTRIES) edit.clear()
+        obsolete.forEach { edit.remove(it) }
         val map = LinkedHashMap<String, String>(keys.size)
         for (i in keys.indices) map[keys[i]] = values[i]
         return edit.putString(key, encode(CachedEntry(state, map))).commit()

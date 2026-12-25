@@ -12,4 +12,4 @@ struct NativeApi {
   InstallHook hook;
   RemoveHook unhook;
 };
-} // namespace legacy
+} // 名前空間 legacy

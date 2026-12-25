@@ -3,6 +3,7 @@ package net.ryuya_dev.legacygametools
 import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.ApplicationExitInfo
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -334,6 +335,78 @@ class CrashGuardTest {
             }
         } finally {
             file.delete()
+        }
+    }
+
+    @Test
+    fun disabledSessionsIgnoreCrashHistoryEvenWhenReusingTheLastTrackedPid() {
+        val file = Files.createTempFile("guard", ".properties").toFile()
+        try {
+            var state = begin().second
+            repeat(4) { index ->
+                val off = CrashGuard.untracked(state)
+                assertTrue(CrashGuard.writeState(file, off))
+                state = CrashGuard.readState(file)
+                assertFalse(state.tracked)
+                assertFalse(state.inFlight)
+                val time = firstStartMs + (index + 1) * 5_000L
+                val crash = exit(ApplicationExitInfo.REASON_CRASH_NATIVE).copy(timestampMs = time - 1)
+                val (allowed, on) = begin(state, 101, time, listOf(crash))
+                assertTrue(allowed)
+                assertTrue(on.tracked)
+                assertEquals(1, on.strikes)
+                assertEquals(0L, on.lastExitTimestamp)
+            }
+            val blocked = initialState.copy(strikes = CrashGuard.MAX_STRIKES, disabled = true)
+            assertFalse(begin(CrashGuard.untracked(blocked)).first)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun healthyPidKeepsItsOwnStartTimeAndRejectsOlderHistory() {
+        val healthy = CrashGuard.evaluateHealthy(32, "host", current = begin().second)
+        assertEquals(0L, healthy.lastAttemptAtMs)
+        assertEquals(firstStartMs, healthy.lastPidStartedAtMs)
+        val crash = exit(ApplicationExitInfo.REASON_CRASH_NATIVE)
+        val old = crash.copy(timestampMs = firstStartMs - 1)
+        val ignored = begin(healthy, 101, firstStartMs + 5_000L, listOf(old)).second
+        assertEquals(1, ignored.strikes)
+        assertEquals(0L, ignored.lastExitTimestamp)
+        val atStart = crash.copy(timestampMs = firstStartMs)
+        assertEquals(2, begin(healthy, 101, firstStartMs + 5_000L, listOf(atStart)).second.strikes)
+    }
+
+    @Test
+    fun failedSaveRemovesTempAndHealthyReturnsActualWriteResult() {
+        val dir = Files.createTempDirectory("guard").toFile()
+        try {
+            val target = File(dir, "guard.properties")
+            assertTrue(target.mkdir())
+            assertEquals(CrashGuard.Attempt.SAVE_FAILED,
+                CrashGuard.saveAttempt(target, initialState, true, begin().second))
+            assertFalse(CrashGuard.markHealthy(target, "host", 0L, 100))
+            assertEquals(listOf(target), dir.listFiles()?.toList())
+            assertTrue(target.delete())
+            val pending = begin().second.copy(moduleVersion = BuildConfig.VERSION_CODE)
+            assertTrue(CrashGuard.writeState(target, pending))
+            var syncCalled = false
+            assertFalse(CrashGuard.writeState(target, initialState) {
+                syncCalled = true
+                throw IOException("同期失敗")
+            })
+            assertTrue(syncCalled)
+            assertEquals(pending, CrashGuard.readState(target))
+            assertEquals(listOf(target), dir.listFiles()?.toList())
+            assertTrue(CrashGuard.markHealthy(target, "host", 0L, 100))
+            val saved = CrashGuard.readState(target)
+            assertFalse(saved.inFlight)
+            assertTrue(saved.tracked)
+            assertEquals(firstStartMs, saved.lastPidStartedAtMs)
+            assertEquals(listOf(target), dir.listFiles()?.toList())
+        } finally {
+            dir.deleteRecursively()
         }
     }
 }

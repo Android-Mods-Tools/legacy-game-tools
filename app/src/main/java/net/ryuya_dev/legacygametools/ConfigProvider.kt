@@ -32,6 +32,13 @@ class ConfigProvider : ContentProvider() {
                 Bundle()
             }
         }
+        if (DexFeatureCache.METHOD_INVALIDATE == method) {
+            val cacheKey = extras?.getString(DexFeatureCache.KEY_CACHE_KEY).orEmpty()
+            if (DexFeatureCache.isValidReadKey(targetGame, cacheKey) && DexFeatureCache.isCurrentKey(cacheKey)) {
+                DexFeatureCache.invalidateInStore(appContext, cacheKey)
+            }
+            return Bundle()
+        }
         if (DexFeatureCache.METHOD_WRITE == method && extras != null) {
             val cacheKey = extras.getString(DexFeatureCache.KEY_CACHE_KEY).orEmpty()
             val state = extras.getString(DexFeatureCache.KEY_STATE).orEmpty()

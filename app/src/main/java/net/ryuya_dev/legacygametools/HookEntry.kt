@@ -2,7 +2,7 @@ package net.ryuya_dev.legacygametools
 
 import android.app.Application
 import android.content.Context
-import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -22,34 +22,10 @@ import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import java.io.File
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.zip.ZipFile
 import net.ryuya_dev.legacygametools.startup.FirstUnlockGate
 
-internal const val HEALTHY_DELAY_MS = 15_000L
-
-internal data class HealthyReloadMeta(
-    val resetEpoch: Long,
-    val healthyPending: Boolean,
-    val healthyDeadlineElapsedMs: Long,
-)
-
-internal fun computeRemainingHealthyDelayMs(healthyDeadlineElapsedMs: Long, nowElapsedMs: Long): Long =
-    (healthyDeadlineElapsedMs - nowElapsedMs).coerceIn(0L, HEALTHY_DELAY_MS)
-
-internal fun parseHealthyReloadMeta(state: Array<*>, nowElapsedMs: Long): HealthyReloadMeta {
-    val resetEpoch = state.getOrNull(5) as? Long
-    val pending = state.getOrNull(6) as? Boolean
-    val deadline = state.getOrNull(7) as? Long
-    if (resetEpoch != null && pending != null && deadline != null) {
-        return HealthyReloadMeta(resetEpoch, pending, deadline)
-    }
-    // 旧形式では保存済みのリセット時刻を維持し、正常確定までの待機をやり直す。
-    return HealthyReloadMeta(0L, true, nowElapsedMs + HEALTHY_DELAY_MS)
-}
-
-/** JNI ブリッジを一度だけ起動し、稼働中のネイティブライブラリ上で Java 側のホットリロードを可能にするエントリ。 */
+/** ネイティブの読み込み後は旧世代を保持し、ゲームの次回起動で更新する。 */
 class HookEntry : XposedModule() {
     private var processName: String? = null
     private val firstUnlock = FirstUnlockGate()
@@ -61,6 +37,7 @@ class HookEntry : XposedModule() {
     }
     private val main = Handler(Looper.getMainLooper())
     private val dexWorker = BackgroundExecutors.serial("LegacyGameTools-Dex", daemon = true)
+    private val statusWorker = BackgroundExecutors.serial("LegacyGameTools-Status", daemon = true)
     private val reloadGeneration = AtomicInteger(0)
     @Volatile private var host: Host? = null
     @Volatile private var focusHookTarget: Pair<String, String>? = null
@@ -82,8 +59,7 @@ class HookEntry : XposedModule() {
                 requireMainProcess = true,
             )
         ) return
-        hotReloadGate.track()
-        hotReloadGate.addRetireAction { firstUnlock.cancel() }
+        trackGeneration()
         val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
         hook(attach).intercept { chain ->
             hotReloadGate.invoke(chain) {
@@ -96,232 +72,282 @@ class HookEntry : XposedModule() {
         }
     }
 
+    private fun trackGeneration() {
+        hotReloadGate.track()
+        hotReloadGate.addRequiredRetireAction {
+            firstUnlock.cancel()
+            true
+        }
+        hotReloadGate.addRequiredRetireAction {
+            val dexStopped = BackgroundExecutors.stop(dexWorker)
+            val statusStopped = BackgroundExecutors.stop(statusWorker, drain = true)
+            // ワーカーが最後に投稿した処理も含め、専用ハンドラーの予約をすべて外す。
+            main.removeCallbacksAndMessages(null)
+            dexStopped && statusStopped && !main.hasMessages(0)
+        }
+    }
+
     override fun onHotReloading(param: HotReloadingParam): Boolean {
         val current = host ?: return false
-        val latestDigest = runCatching {
-            @Suppress("DEPRECATION")
-            val latest = current.context.packageManager.getApplicationInfo(BuildConfig.APPLICATION_ID, 0)
-            nativeDigest(latest)
-        }.getOrElse {
-            log(Log.WARN, TAG, "Cannot verify the native game engine for live update", it)
-            return false
-        }
-        if (latestDigest != current.nativeDigest) {
-            log(Log.INFO, TAG, "Native engine changed. Game must start again to use it.")
-            return false
-        }
+        // ネイティブのロード通知自体を解除する手段がない。拒否時はタイマーも解析も維持する。
+        if (!canHotReload(current.nativeLoader)) return false
         return MainThreadReload.run(main) {
-            hotReloadGate.tryRetire {
-                // 保存に失敗した場合は現在のフック、解析、正常確定の予約を維持する。
+            if (host !== current) return@run false
+            // 必須処理がタイムアウトした後の再試行でも、新しい要求に状態を渡す。
+            runCatching {
                 param.setSavedInstanceState(
                     arrayOf(
-                        current.context, current.gameLoader, current.nativeLoader, current.nativeDigest,
-                        current.sekaiBpm, current.resetEpoch, current.healthyPending, current.healthyDeadlineElapsedMs,
+                        current.context, current.gameLoader, null, UPTIME_STATE,
+                        current.sekaiBpm, current.resetEpoch, current.healthyPending,
+                        current.healthyDeadlineUptimeMs, current.titleTap, current.signature,
                     ),
                 )
-                reloadGeneration.incrementAndGet()
-                deoptSession?.retire()
-                deoptSession = null
-                main.removeCallbacksAndMessages(null)
+            }.getOrElse {
+                logCleanupFailure("Failed to save reload state", it)
+                return@run false
             }
+            hotReloadGate.tryRetire { reloadGeneration.incrementAndGet() }
         }
     }
 
     override fun onHotReloaded(param: HotReloadedParam) {
         pendingOldHooks.track(param.oldHookHandles)
         var completed = false
-        var restoredContext: Context? = null
-        var restoredResetEpoch = 0L
-        var restoredHealthyPending = false
+        var pendingHealth: (() -> Unit)? = null
         try {
             pendingOldHooks.unhookAfter {
-                // 新世代では onPackageReady が呼ばれないため、復元時にも実行中のフックを追跡する。
-                hotReloadGate.track()
+                trackGeneration()
                 val state = requireNotNull(param.savedInstanceState as? Array<*>)
                 val context = requireNotNull(state.getOrNull(0) as? Context)
-                restoredContext = context
-                val meta = parseHealthyReloadMeta(state, SystemClock.elapsedRealtime())
-                restoredResetEpoch = meta.resetEpoch
-                restoredHealthyPending = meta.healthyPending
-                val gameLoader = requireNotNull(state.getOrNull(1) as? ClassLoader)
-                val nativeLoader = requireNotNull(state.getOrNull(2) as? ClassLoader)
-                val digest = requireNotNull(state.getOrNull(3) as? String)
-                val bpm = requireNotNull(state.getOrNull(4) as? Boolean)
                 check(context.packageName == param.processName && Games.supported(context.packageName))
-                // 独立ローダーに残るネイティブライブラリと同じ版に限り再接続する。
-                check(nativeDigest(moduleApplicationInfo) == digest)
+                val meta = parseHealthyReloadMeta(state, SystemClock.uptimeMillis())
+                if (meta.healthyPending) {
+                    // 旧形式の復元に失敗しても、正常確定の予約を失った試行を残さない。
+                    pendingHealth = {
+                        runCatching {
+                            val signature = state.getOrNull(9) as? String
+                                ?: CrashGuard.hostSignature(context, packageInfo(context))
+                            check(CrashGuard.markHealthy(context, signature, meta.resetEpoch))
+                        }.onFailure { logCleanupFailure("Failed to clear pending startup after reload", it) }
+                    }
+                }
+                val gameLoader = requireNotNull(state.getOrNull(1) as? ClassLoader)
+                // 旧版から渡されたローダーは再ロードせず保持し、以降の世代交代を禁止する。
+                val nativeLoader = state.getOrNull(2) as? ClassLoader
+                val bpm = nativeLoader != null && state.getOrNull(4) == true
+                val titleTap = bpm && (state.getOrNull(8) as? Boolean
+                    ?: (readSettings(context)?.getBoolean("title_tap", true) == true))
+                val info = if (nativeLoader != null) packageInfo(context) else null
+                val signature = info?.let { CrashGuard.hostSignature(context, it) } ?: state.getOrNull(9) as? String
                 onModuleLoaded(param)
                 val current = Host(
-                    context, gameLoader, nativeLoader, digest, bpm,
-                    meta.resetEpoch, meta.healthyPending, meta.healthyDeadlineElapsedMs,
+                    context, gameLoader, nativeLoader, bpm, titleTap, signature,
+                    meta.resetEpoch, meta.healthyPending, meta.healthyDeadlineUptimeMs,
                 )
                 check(MainThreadReload.run(main) {
-                    installFocusHook(current)
+                    if (titleTap && info != null) installFocusHook(current, info)
                     pendingOldHooks.unhookAll()
-                    reportNativeStatus(current)
+                    host = current
                     if (current.healthyPending) scheduleMarkHealthy(current)
+                    enqueueReport(current)
                     log(Log.INFO, TAG, "ONEUI_MODS_HOT_RELOAD package=${BuildConfig.APPLICATION_ID} " +
                         "version=${BuildConfig.VERSION_CODE} pid=${Process.myPid()}")
-                    host = current
                     true
                 }) { "Game main thread was unavailable" }
                 completed = true
             }
         } finally {
-            if (!completed) {
-                discardFailedReload()
-                // フック解除後に正常確定を待つ世代がなくなるため、未完了の起動試行をここで閉じる。
-                if (restoredHealthyPending) {
-                    restoredContext?.let { ctx ->
-                        runCatching { CrashGuard.markHealthy(ctx, resetEpoch = restoredResetEpoch) }
-                            .onFailure { logCleanupFailure("Failed to clear pending startup after reload", it) }
-                    }
-                }
-            }
+            if (!completed) discardFailedReload(pendingHealth)
         }
     }
 
-    private fun discardFailedReload() {
+    private fun discardFailedReload(pendingHealth: (() -> Unit)?) {
         reloadGeneration.incrementAndGet()
-        runCatching { main.removeCallbacksAndMessages(null) }
-            .onFailure { logCleanupFailure("Failed to cancel new generation callbacks", it) }
+        if (pendingHealth != null) {
+            runCatching { statusWorker.execute(pendingHealth) }
+                .onFailure { logCleanupFailure("Failed to schedule startup cleanup", it) }
+        }
         runCatching { focusHookHandle?.unhook() }
             .onFailure { logCleanupFailure("Failed to unhook new focus hook", it) }
         focusHookTarget = null
         focusHookHandle = null
-        runCatching { deoptSession?.retire() }
-            .onFailure { logCleanupFailure("Failed to retire new deoptimization session", it) }
+        if (!hotReloadGate.tryRetire {}) logCleanupFailure("Reload cleanup incomplete", IllegalStateException())
         deoptSession = null
         host = null
     }
 
     private fun logCleanupFailure(message: String, error: Throwable) {
         // ログ出力の失敗で後続の解除処理や元の復元例外を失わないようにする。
-        runCatching { log(Log.WARN, TAG, message, error) }
+        try {
+            log(Log.WARN, TAG, message, error)
+        } catch (_: Throwable) {
+            return
+        }
     }
+
+    private fun readSettings(context: Context): Bundle? = runCatching {
+        context.contentResolver.call(ConfigProvider.URI, "read", context.packageName, null)
+            ?.takeIf { it.containsKey("enabled") }
+    }.onFailure { logCleanupFailure("Failed to read compatibility settings", it) }.getOrNull()
+
+    @Suppress("DEPRECATION")
+    private fun packageInfo(context: Context): PackageInfo =
+        context.packageManager.getPackageInfo(context.packageName, 0)
 
     private fun configureAtStartup(context: Context, gameLoader: ClassLoader) {
         try {
             val game = context.packageName
-            val settings = runCatching {
-                context.contentResolver.call(ConfigProvider.URI, "read", game, null)
-            }.getOrNull()
-            val resetEpoch = settings?.getLong(ConfigProvider.GUARD_RESET_EPOCH, 0L) ?: 0L
-            if (!CrashGuard.beginAttempt(context, resetEpoch = resetEpoch)) {
-                report(context, "crash_guard")
+            val settings = readSettings(context)
+            if (settings == null || !settings.getBoolean("enabled")) {
+                // 設定の取得失敗を明示的な無効設定と区別し、いずれも追跡やロードを開始しない。
+                val saved = CrashGuard.markUntracked(context)
+                if (settings == null || !saved) {
+                    reportFailure(context, "load_failed")
+                    return
+                }
+                val current = Host(context, gameLoader)
+                host = current
+                enqueueReport(current)
                 return
             }
-            val enabled = settings?.getBoolean("enabled") == true
-            val info = moduleApplicationInfo
-            val path = File(info.nativeLibraryDir, LIBRARY)
-            val libraries = if (path.isFile) info.nativeLibraryDir else "${info.sourceDir}!/lib/arm64-v8a"
-            val loader = PathClassLoader(info.sourceDir, libraries, ClassLoader.getSystemClassLoader())
-            // Sekai のネイティブ IL2CPP オフセットはバイナリ検証済みの 1.0.0 (200005) 専用のため安全ガードを維持する
-            val bpm = if (enabled && game == Games.SEKAI) {
-                @Suppress("DEPRECATION")
-                val version = context.packageManager.getPackageInfo(game, 0)
-                version.longVersionCode == 200005L && version.versionName == "1.0.0"
-            } else {
-                false
+            val info = packageInfo(context)
+            val signature = CrashGuard.hostSignature(context, info)
+            val resetEpoch = settings.getLong(ConfigProvider.GUARD_RESET_EPOCH, 0L)
+            when (CrashGuard.beginAttempt(context, signature, resetEpoch)) {
+                CrashGuard.Attempt.BLOCKED -> return reportFailure(context, "crash_guard")
+                CrashGuard.Attempt.SAVE_FAILED -> return reportFailure(context, "load_failed")
+                CrashGuard.Attempt.ALLOWED -> Unit
             }
+
+            val module = moduleApplicationInfo
+            val path = File(module.nativeLibraryDir, LIBRARY)
+            val libraries = if (path.isFile) module.nativeLibraryDir else "${module.sourceDir}!/lib/arm64-v8a"
+            val loader = PathClassLoader(module.sourceDir, libraries, ClassLoader.getSystemClassLoader())
+            // 検証済みのセカイ 1.0.0 (200005) だけに IL2CPP のオフセットを適用する。
+            val bpm = game == Games.SEKAI && info.longVersionCode == 200005L && info.versionName == "1.0.0"
+            val titleTap = bpm && settings.getBoolean("title_tap", true)
             val current = Host(
-                context, gameLoader, loader, nativeDigest(info), bpm,
-                resetEpoch = resetEpoch,
-                healthyPending = enabled,
-                healthyDeadlineElapsedMs = if (enabled) SystemClock.elapsedRealtime() + HEALTHY_DELAY_MS else 0L,
+                context, gameLoader, loader, bpm, titleTap, signature, resetEpoch,
+                healthyPending = true,
+                healthyDeadlineUptimeMs = SystemClock.uptimeMillis() + HEALTHY_DELAY_MS,
             )
-            check(current.bindings.classLoader === loader)
+            val bindings = current.bindings
+            check(bindings.classLoader === loader)
             val boolean = Boolean::class.javaPrimitiveType
-            current.bindings.getMethod("load").invoke(null)
-            current.bindings.getMethod("configure", boolean).invoke(null, enabled)
-            installFocusHook(current)
-            current.bindings.getMethod("configureSekaiBpm", boolean).invoke(null, bpm)
-            current.bindings.getMethod("configureSekaiLife", boolean)
-                .invoke(null, bpm && settings?.getBoolean("prevent_life_loss", true) == true)
-            current.bindings.getMethod("configureSekaiFlow", boolean, boolean).invoke(null,
-                bpm && settings?.getBoolean("title_tap", true) == true,
-                bpm && settings?.getBoolean("fast_transition", true) == true)
-            if (Games.D4U == game) {
-                val ca = context.getExternalFilesDir(null)?.let { File(it, "local-grpc-ca.pem") }
-                if (ca?.isFile == true) {
-                    current.bindings.getMethod("configureGrpcCa", String::class.java)
-                        .invoke(null, ca.absolutePath)
+            bindings.getMethod("load").invoke(null)
+            val configure = bindings.getMethod("configure", boolean, Runnable::class.java)
+            try {
+                val onTerminal = Runnable { main.post { if (host === current) enqueueReport(current) } }
+                configure.invoke(null, true, onTerminal)
+                bindings.getMethod("configureSekaiBpm", boolean).invoke(null, bpm)
+                bindings.getMethod("configureSekaiLife", boolean)
+                    .invoke(null, bpm && settings.getBoolean("prevent_life_loss", true))
+                bindings.getMethod("configureSekaiFlow", boolean, boolean)
+                    .invoke(null, titleTap, bpm && settings.getBoolean("fast_transition", true))
+                if (game == Games.D4U) {
+                    val ca = context.getExternalFilesDir(null)?.let { File(it, "local-grpc-ca.pem") }
+                    if (ca?.isFile == true) {
+                        bindings.getMethod("configureGrpcCa", String::class.java).invoke(null, ca.absolutePath)
+                    }
                 }
-            }
-            host = current
-            if (!enabled) {
-                // 無効時もネイティブの読み込みと設定が成功してから正常確定する。
-                CrashGuard.markHealthy(context, resetEpoch = resetEpoch)
-            } else {
+                if (titleTap) installFocusHook(current, info)
+                host = current
                 scheduleMarkHealthy(current)
+                enqueueReport(current)
+            } catch (error: Throwable) {
+                host = null
+                runCatching { configure.invoke(null, false, null) }
+                    .onFailure { logCleanupFailure("Failed to clear status callback", it) }
+                throw error
             }
-            main.postDelayed({ runCatching { reportNativeStatus(current) } }, STATUS_REPORT_DELAY_MS)
-            Log.i(TAG, "$game compatibility=$enabled")
         } catch (error: Throwable) {
             log(Log.ERROR, TAG, "Could not initialize compatibility", error)
-            report(context, "load_failed")
+            reportFailure(context, "load_failed")
         }
     }
 
-    private fun reportNativeStatus(current: Host) {
-        report(current.context, current.bindings.getMethod("nativeStatus").invoke(null) as? String)
+    private fun reportFailure(context: Context, state: String) {
+        val expectedGen = reloadGeneration.get()
+        statusWorker.execute {
+            if (reloadGeneration.get() != expectedGen) return@execute
+            runCatching { report(context, state) }
+                .onFailure { logCleanupFailure("Failed to report startup failure", it) }
+        }
+    }
+
+    private fun enqueueReport(current: Host, markHealthy: Boolean = false) {
+        val expectedGen = reloadGeneration.get()
+        statusWorker.execute {
+            if (reloadGeneration.get() != expectedGen || host !== current) return@execute
+            if (markHealthy && current.healthyPending) {
+                val saved = runCatching {
+                    CrashGuard.markHealthy(current.context, requireNotNull(current.signature), current.resetEpoch)
+                }.onFailure { logCleanupFailure("Failed to mark startup healthy", it) }.getOrDefault(false)
+                if (saved) {
+                    current.healthyPending = false
+                } else if (!current.retriedHealthSave) {
+                    // 一過性の書き込み失敗だけを救済するため、再試行は一度に限る。
+                    current.retriedHealthSave = true
+                    main.postDelayed({
+                        if (reloadGeneration.get() == expectedGen && host === current) {
+                            enqueueReport(current, markHealthy = true)
+                        }
+                    }, 1_500L)
+                }
+            }
+            if (reloadGeneration.get() != expectedGen || host !== current) return@execute
+            runCatching {
+                val state = if (current.nativeLoader == null) "disabled"
+                    else current.bindings.getMethod("nativeStatus").invoke(null) as? String
+                if (current.lastReported != state) {
+                    report(current.context, state)
+                    current.lastReported = state
+                }
+            }.onFailure { logCleanupFailure("Failed to report compatibility status", it) }
+        }
     }
 
     private fun scheduleMarkHealthy(current: Host) {
         val expectedGen = reloadGeneration.get()
-        val delayMs = computeRemainingHealthyDelayMs(current.healthyDeadlineElapsedMs, SystemClock.elapsedRealtime())
+        val delayMs = computeRemainingHealthyDelayMs(current.healthyDeadlineUptimeMs, SystemClock.uptimeMillis())
         val scheduled = main.postDelayed({
-            if (reloadGeneration.get() != expectedGen || host !== current || !current.healthyPending) return@postDelayed
-            current.healthyPending = false
-            runCatching { CrashGuard.markHealthy(current.context, resetEpoch = current.resetEpoch) }
-                .onFailure { log(Log.WARN, TAG, "Failed to mark startup healthy", it) }
-            runCatching { reportNativeStatus(current) }
+            if (reloadGeneration.get() == expectedGen && host === current && current.healthyPending) {
+                enqueueReport(current, markHealthy = true)
+            }
         }, delayMs)
         check(scheduled) { "Could not schedule startup health confirmation" }
     }
 
-    /**
-     * UnityPlayer のフォーカス通知フックを登録する。
-     * キャッシュヒット時は即座に登録し、キャッシュミス時はメインスレッドで DexKit を走らせず、
-     * 標準フォールバックを試行しつつバックグラウンドワーカーで解析・キャッシュ保存を行う。
-     */
-    private fun installFocusHook(current: Host) {
-        if (!current.sekaiBpm) return
-        when (val cached = GameDexResolvers.lookupUnityFocusCached(current.context)) {
-            is GameDexResolvers.CachedFocusResult.Ready -> {
-                applyFocusHook(current, cached.bindings.unityPlayerClass, cached.bindings.focusMethodName)
-            }
-            GameDexResolvers.CachedFocusResult.Missing -> {
+    private fun installFocusHook(current: Host, info: PackageInfo) {
+        installTitleFocus(
+            titleTap = current.titleTap,
+            lookup = { GameDexResolvers.lookupUnityFocusCached(current.context, info) },
+            install = { applyFocusHook(current, it.unityPlayerClass, it.focusMethodName) },
+            invalidate = { DexFeatureCache.invalidate(current.context, it) },
+            scan = { scanFocus(current, it) },
+            warn = { logCleanupFailure("Unity focus hook unavailable", it) },
+        )
+    }
+
+    private fun scanFocus(current: Host, resolution: DexFeatureCache.Resolution) {
+        val expectedGen = reloadGeneration.get()
+        val isCurrent = { reloadGeneration.get() == expectedGen && !hotReloadGate.isRetired }
+        dexWorker.execute {
+            val resolved = GameDexResolvers.resolveUnityFocus(current.context, resolution, isCurrent) ?: return@execute
+            if (!isCurrent()) return@execute
+            main.post {
+                if (!isCurrent() || host !== current) return@post
+                if (focusHookTarget == (resolved.unityPlayerClass to resolved.focusMethodName)) return@post
+                val previousHandle = focusHookHandle
                 runCatching {
-                    applyFocusHook(current, DEFAULT_UNITY_PLAYER_CLASS, DEFAULT_FOCUS_METHOD)
+                    applyFocusHook(current, resolved.unityPlayerClass, resolved.focusMethodName)
+                }.onSuccess {
+                    runCatching { previousHandle?.unhook() }
+                        .onFailure { logCleanupFailure("Failed to unhook previous focus target", it) }
                 }.onFailure { error ->
-                    log(Log.WARN, TAG, "Default Unity focus hook unavailable", error)
-                }
-            }
-            GameDexResolvers.CachedFocusResult.Miss -> {
-                // キャッシュミス時は初回フォールバックを試し、DexKit 解析はバックグラウンドスレッドへ逃がす
-                runCatching {
-                    applyFocusHook(current, DEFAULT_UNITY_PLAYER_CLASS, DEFAULT_FOCUS_METHOD)
-                }.onFailure { error ->
-                    log(Log.WARN, TAG, "Deferred Unity focus hook until background DexKit scan", error)
-                }
-                val expectedGen = reloadGeneration.get()
-                dexWorker.execute {
-                    if (reloadGeneration.get() != expectedGen) return@execute
-                    val resolved = GameDexResolvers.resolveUnityFocus(current.context) ?: return@execute
-                    // ホットリロードによる停止と競合しないよう、世代確認とフックの差し替えをメインスレッドで行う。
-                    main.post {
-                        if (reloadGeneration.get() != expectedGen || host !== current) return@post
-                        val discoveredTarget = resolved.unityPlayerClass to resolved.focusMethodName
-                        if (focusHookTarget == discoveredTarget) return@post
-                        runCatching {
-                            val previousHandle = focusHookHandle
-                            applyFocusHook(current, resolved.unityPlayerClass, resolved.focusMethodName)
-                            previousHandle?.unhook()
-                        }.onFailure { error ->
-                            log(Log.WARN, TAG, "Background Unity focus hook failed", error)
-                        }
-                    }
+                    logCleanupFailure("Background Unity focus hook failed", error)
+                    runCatching { DexFeatureCache.invalidate(current.context, resolution.key) }
+                        .onFailure { logCleanupFailure("Failed to invalidate focus cache", it) }
                 }
             }
         }
@@ -354,7 +380,8 @@ class HookEntry : XposedModule() {
                 feature = "unity_focus_${current.context.packageName}",
                 logTag = TAG,
             )
-            transaction.addCleanup { session.retire() }
+            hotReloadGate.addRequiredRetireAction(session.asRetireHandle())
+            transaction.addCleanup { session.requestRetire() }
             session.record(focus)
             session.deoptimizeClassesSync(unity)
             transaction.commit()
@@ -368,49 +395,35 @@ class HookEntry : XposedModule() {
         deoptSession = session
         focusHookTarget = className to methodName
         focusHookHandle = handle
-        previousSession?.retire()
-        session.scheduleCallGraph(current.context)
+        previousSession?.requestRetire()
+        runCatching { session.scheduleCallGraph(current.context) }
+            .onFailure { logCleanupFailure("Could not schedule focus deoptimization", it) }
     }
 
     private class Host(
         val context: Context,
         val gameLoader: ClassLoader,
-        val nativeLoader: ClassLoader,
-        val nativeDigest: String,
-        val sekaiBpm: Boolean,
-        val resetEpoch: Long,
-        @Volatile var healthyPending: Boolean,
-        val healthyDeadlineElapsedMs: Long,
+        val nativeLoader: ClassLoader? = null,
+        val sekaiBpm: Boolean = false,
+        val titleTap: Boolean = false,
+        val signature: String? = null,
+        val resetEpoch: Long = 0L,
+        @Volatile var healthyPending: Boolean = false,
+        val healthyDeadlineUptimeMs: Long = 0L,
     ) {
-        val bindings: Class<*> = nativeLoader.loadClass("net.ryuya_dev.legacygametools.nativebridge.NativeBindings")
+        private val nativeBindings = nativeLoader?.loadClass("net.ryuya_dev.legacygametools.nativebridge.NativeBindings")
+        val bindings: Class<*> get() = requireNotNull(nativeBindings)
+        var lastReported: String? = null
+        var retriedHealthSave = false
     }
 
     private companion object {
         const val TAG = "LegacyGameTools"
         const val LIBRARY = "liblegacycompat.so"
-        const val STATUS_REPORT_DELAY_MS = 1_500L
-        const val DEFAULT_UNITY_PLAYER_CLASS = "com.unity3d.player.UnityPlayer"
-        const val DEFAULT_FOCUS_METHOD = "windowFocusChanged"
-
-        fun nativeDigest(info: ApplicationInfo): String = ZipFile(info.sourceDir).use { apk ->
-            val entry = requireNotNull(apk.getEntry("lib/arm64-v8a/$LIBRARY"))
-            val digest = MessageDigest.getInstance("SHA-256")
-            apk.getInputStream(entry).use { input ->
-                val buffer = ByteArray(32_768)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
-                }
-            }
-            digest.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
-        }
 
         fun report(context: Context, state: String?) {
-            runCatching {
-                val extras = Bundle().apply { putString("status", state) }
-                context.contentResolver.call(ConfigProvider.URI, "report", context.packageName, extras)
-            }
+            val extras = Bundle().apply { putString("status", state) }
+            checkNotNull(context.contentResolver.call(ConfigProvider.URI, "report", context.packageName, extras))
         }
     }
 }

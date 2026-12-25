@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Exercise overflow tracking without Unity binaries or an Android device."""
+"""ゲームや端末を必要としないネイティブの単体試験を実行する。"""
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,26 +11,18 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def main():
-    compiler = shutil.which("clang++") or shutil.which("g++")
+    compiler = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("g++")
     if compiler is None:
         raise RuntimeError("A C++20 compiler is required")
-    with tempfile.TemporaryDirectory(prefix="legacy-tracker-test-") as folder:
-        binary = Path(folder) / "tracker-test"
-        subprocess.run(
-            [
-                compiler,
-                "-std=c++20",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                str(ROOT / "tests/overflow_tracker_test.cpp"),
-                "-o",
-                str(binary),
-            ],
-            check=True,
-        )
-        subprocess.run([str(binary)], check=True)
-    print("Overflow tracking: sparse regions, ownership and address reuse verified")
+    with tempfile.TemporaryDirectory(prefix="legacy-native-") as folder:
+        for source in sorted((ROOT / "tests").glob("*_test.cpp")):
+            binary = Path(folder) / source.stem
+            subprocess.run(
+                [compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", source, "-o", binary],
+                check=True,
+            )
+            subprocess.run([binary], check=True)
+            print(f"{source.stem}: passed")
 
 
 if __name__ == "__main__":

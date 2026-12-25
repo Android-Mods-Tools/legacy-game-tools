@@ -30,12 +30,21 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textview.MaterialTextView
-import java.util.HashMap
 
 /** 対応ゲームごとにインストール済みのバージョン、設定スイッチ、起動ボタンを表示する。 */
 class MainActivity : AppCompatActivity() {
-    private val statuses: MutableMap<String, MaterialTextView> = HashMap<String, MaterialTextView>()
+    private class GameViews(
+        val status: MaterialTextView,
+        val version: MaterialTextView,
+        val missing: MaterialTextView,
+        val open: MaterialButton,
+    )
+
+    private val gameViews = mutableMapOf<String, GameViews>()
     private lateinit var preferences: SharedPreferences
+    private val statusListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key.endsWith(".status")) refreshStatuses()
+    }
 
     public override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -100,16 +109,6 @@ class MainActivity : AppCompatActivity() {
     private fun addGame(page: LinearLayout, game: String) {
         val card = card(page)
         val label: String? = if (Games.D4U == game) "グルミク D4U" else "セカイ"
-        var installed: Boolean
-        var version: String?
-        try {
-            val info = getPackageManager().getPackageInfo(game, 0)
-            version = info.versionName
-            installed = true
-        } catch (missing: NameNotFoundException) {
-            version = getString(R.string.not_installed)
-            installed = false
-        }
         card.addView(
             styled(
                 text(label, true),
@@ -117,13 +116,9 @@ class MainActivity : AppCompatActivity() {
                 MaterialR.attr.colorOnSurface,
             ),
         )
-        card.addView(
-            styled(
-                text(version, false),
-                MaterialR.style.TextAppearance_Material3_LabelLarge,
-                if (installed) androidx.appcompat.R.attr.colorPrimary else MaterialR.attr.colorOnSurfaceVariant,
-            ),
-        )
+        val version = text("", false)
+        version.setTextAppearance(MaterialR.style.TextAppearance_Material3_LabelLarge)
+        card.addView(version)
         val status =
             styled(
                 text("", false),
@@ -132,7 +127,6 @@ class MainActivity : AppCompatActivity() {
             )
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE)
         status.setPadding(0, dp(2f), 0, dp(6f))
-        statuses.put(game, status)
         card.addView(status)
         val toggle = MaterialSwitch(this)
         toggle.setText(R.string.compatibility)
@@ -144,7 +138,8 @@ class MainActivity : AppCompatActivity() {
             },
         )
         card.addView(toggle)
-        if (!installed) card.addView(text(getString(R.string.not_installed_preconfigure), false))
+        val missing = text(getString(R.string.not_installed_preconfigure), false)
+        card.addView(missing)
         if (Games.SEKAI == game) {
             val life = MaterialSwitch(this)
             life.setText(R.string.prevent_life_loss)
@@ -172,7 +167,7 @@ class MainActivity : AppCompatActivity() {
         }
         card.addView(text(getString(R.string.restart_note), false))
         val open = button(getString(R.string.open_game))
-        open.setEnabled(installed)
+        gameViews[game] = GameViews(status, version, missing, open)
         open.setOnClickListener { view ->
             val launch = packageManager.getLaunchIntentForPackage(game)
             if (launch == null) {
@@ -222,13 +217,38 @@ class MainActivity : AppCompatActivity() {
         card.addView(option)
     }
 
+    override fun onStart() {
+        super.onStart()
+        preferences.registerOnSharedPreferenceChangeListener(statusListener)
+    }
+
+    override fun onStop() {
+        preferences.unregisterOnSharedPreferenceChangeListener(statusListener)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        gameViews.forEach { (game, views) ->
+            val info = try {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(game, 0)
+            } catch (_: NameNotFoundException) {
+                null
+            }
+            val installed = info != null
+            views.version.text = info?.let { it.versionName ?: it.longVersionCode.toString() }
+                ?: getString(R.string.not_installed)
+            val ink = if (installed) androidx.appcompat.R.attr.colorPrimary else MaterialR.attr.colorOnSurfaceVariant
+            views.version.setTextColor(MaterialColors.getColor(views.version, ink))
+            views.missing.visibility = if (installed) View.GONE else View.VISIBLE
+            views.open.isEnabled = installed
+        }
         refreshStatuses()
     }
 
     private fun refreshStatuses() {
-        statuses.forEach { (game: String, view: MaterialTextView) ->
+        gameViews.forEach { (game, views) ->
             val status = preferences.getString(game + ".status", "not_run")
             val label: Int =
                 when (status) {
@@ -243,7 +263,7 @@ class MainActivity : AppCompatActivity() {
                     "hook_failed" -> R.string.failed
                     else -> R.string.not_run
                 }
-            view.setText(
+            views.status.setText(
                 if ("not_run" == status) getString(label)
                 else getString(R.string.last_status, getString(label)),
             )

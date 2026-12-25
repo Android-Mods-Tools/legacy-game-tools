@@ -1,0 +1,7 @@
+{
+  global:
+    native_init;
+    Java_net_ryuya_1dev_legacygametools_nativebridge_NativeBindings_*;
+  local:
+    *;
+};

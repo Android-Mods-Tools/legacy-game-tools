@@ -1,10 +1,11 @@
 #include "OverflowTracker.h"
 #include "ElfIdentity.h"
-#include "NativeHookApi.h"
+#include "GrpcHooks.h"
 #include "SekaiBpmHook.h"
 #include "SekaiLifeHook.h"
 #include "SekaiFlowHook.h"
 #include "SekaiReadyHook.h"
+#include "UnityLoad.h"
 
 #include <android/log.h>
 #include <atomic>
@@ -32,24 +33,28 @@ InstallHook installHook = nullptr;
 RemoveHook removeHook = nullptr;
 TrackerFunction originalContains = nullptr, originalInsert = nullptr, originalErase = nullptr;
 std::atomic<bool> enabled{false};
-std::atomic<bool> installed{false};
-std::mutex unityInstallMutex;
+legacy::UnityLoad unityLoad;
 std::mutex trackingMutex, statusMutex;
 OverflowTracker overflow;
 std::string status = "waiting";
+JavaVM *callbackVm = nullptr;
+jobject terminalCallback = nullptr;
+jmethodID runCallback = nullptr;
 // 登録側だけが grpcHookMutex の内側で短時間取得する。フックの登録・解除中は保持しない。
 std::mutex grpcDataMutex;
 std::string grpcExtraRoot;
 std::string grpcCombinedRoots;
-using OverrideRoots = void (*)(const char *);
-OverrideRoots originalOverrideRoots = nullptr;
-using GrpcCreateCredentials = void *(*)(const char *, const char *, const char *);
-GrpcCreateCredentials originalGrpcCreateCredentials = nullptr;
-std::atomic<bool> grpcHookInstalled{false};
+legacy::GrpcHooks grpcHooks;
 std::mutex grpcHookMutex;
 
 // 既定のルート証明書に設定済みのローカル CA だけを追加し、証明書とホスト名の検証は維持する。
 void overrideGrpcRoots(const char *roots) {
+  const auto original = grpcHooks.originalOverrideRoots.load();
+  if (!original) return;
+  if (!enabled.load() || grpcHooks.state.load() != legacy::GrpcState::Active) {
+    original(roots);
+    return;
+  }
   std::string combined;
   {
     std::lock_guard lock(grpcDataMutex);
@@ -57,11 +62,16 @@ void overrideGrpcRoots(const char *roots) {
     grpcCombinedRoots = combined;
   }
   // 元の関数から再入しても、呼び出し中の文字列は書き換わらない。
-  originalOverrideRoots(combined.c_str());
+  original(combined.c_str());
   __android_log_print(ANDROID_LOG_INFO, kTag, "D4U local gRPC CA added");
 }
 
 void *createGrpcCredentials(const char *roots, const char *cert, const char *key) {
+  const auto original = grpcHooks.originalGrpcCreateCredentials.load();
+  if (!original) return nullptr;
+  if (!enabled.load() || grpcHooks.state.load() != legacy::GrpcState::Active) {
+    return original(roots, cert, key);
+  }
   std::string combined;
   bool hasRoots = false;
   {
@@ -74,7 +84,7 @@ void *createGrpcCredentials(const char *roots, const char *cert, const char *key
       hasRoots = true;
     }
   }
-  return originalGrpcCreateCredentials(hasRoots ? combined.c_str() : nullptr, cert, key);
+  return original(hasRoots ? combined.c_str() : nullptr, cert, key);
 }
 
 struct Profile {
@@ -142,7 +152,7 @@ bool erase(void *owner, uintptr_t address) {
 }
 
 int inspectLibrary(dl_phdr_info *info, size_t, void *) {
-  if (!info->dlpi_name || !std::string(info->dlpi_name).ends_with("/libunity.so")) {
+  if (!info->dlpi_name || !std::string_view(info->dlpi_name).ends_with("/libunity.so")) {
     return 0;
   }
   std::string id = buildId(*info);
@@ -193,51 +203,70 @@ int inspectLibrary(dl_phdr_info *info, size_t, void *) {
     report("hook_failed");
     return 1;
   }
-  installed = true;
   report("active");
   return 1;
 }
 
+// 呼び出し元のスレッドを必要な場合だけ接続し、Java の実行中はロックを保持しない。
+void notifyTerminal() {
+  JavaVM *vm;
+  {
+    std::lock_guard lock(statusMutex);
+    if (!terminalCallback) return;
+    vm = callbackVm;
+  }
+  JNIEnv *env = nullptr;
+  const jint result = vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+  const bool detached = result == JNI_EDETACHED;
+  if (detached && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+  if (!env) return;
+  jobject callback;
+  jmethodID method;
+  {
+    std::lock_guard lock(statusMutex);
+    callback = std::exchange(terminalCallback, nullptr);
+    method = runCallback;
+  }
+  if (callback) {
+    if (!env->ExceptionCheck()) {
+      env->CallVoidMethod(callback, method);
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        __android_log_print(ANDROID_LOG_WARN, kTag, "Unity status callback failed");
+      }
+    }
+    env->DeleteGlobalRef(callback);
+  }
+  if (detached) vm->DetachCurrentThread();
+}
+
 void libraryLoaded(const char *name, void *handle) {
+  if (!enabled.load() || !name) return;
   legacy::sekai::libraryLoaded(name, handle);
   legacy::sekai::life::libraryLoaded(name, handle);
   legacy::sekai::flow::libraryLoaded(name, handle);
   legacy::sekai::ready::libraryLoaded(name, handle);
-  if (name && !grpcHookInstalled.load() && std::string_view(name).ends_with("libgrpc_csharp_ext.so")) {
+  if (legacy::shouldHookGrpc(enabled.load(), name)) {
     std::lock_guard hookLock(grpcHookMutex);
-    if (grpcHookInstalled.load()) return;
-    bool hasExtraRoot;
+    if (!enabled.load() || grpcHooks.state.load() != legacy::GrpcState::Idle) return;
     {
       std::lock_guard dataLock(grpcDataMutex);
-      hasExtraRoot = !grpcExtraRoot.empty();
+      if (grpcExtraRoot.empty()) return;
     }
-    if (!hasExtraRoot) return;
-    void *credentialsTarget = dlsym(handle, "grpcsharp_ssl_credentials_create");
-    bool credentialsHooked = false;
-    if (credentialsTarget) {
-      const int rc = installHook(credentialsTarget, reinterpret_cast<void *>(createGrpcCredentials),
-                                 reinterpret_cast<void **>(&originalGrpcCreateCredentials));
-      credentialsHooked = rc == 0;
-      __android_log_print(ANDROID_LOG_INFO, kTag, "D4U credentials hook=%d", rc);
+    grpcHooks.install(installHook, removeHook,
+                      dlsym(handle, "grpcsharp_ssl_credentials_create"),
+                      dlsym(handle, "grpcsharp_override_default_ssl_roots"),
+                      reinterpret_cast<void *>(createGrpcCredentials),
+                      reinterpret_cast<void *>(overrideGrpcRoots));
+    if (grpcHooks.state.load() != legacy::GrpcState::Active) {
+      const bool failed = grpcHooks.state.load() == legacy::GrpcState::RollbackFailed;
+      __android_log_print(ANDROID_LOG_ERROR, kTag, "D4U gRPC CA hook failed, rollback failed=%d", failed);
     }
-    void *target = dlsym(handle, "grpcsharp_override_default_ssl_roots");
-    if (!target || installHook(target, reinterpret_cast<void *>(overrideGrpcRoots),
-                               reinterpret_cast<void **>(&originalOverrideRoots)) != 0) {
-      if (credentialsHooked && removeHook) {
-        removeHook(credentialsTarget);
-      }
-      originalGrpcCreateCredentials = nullptr;
-      __android_log_print(ANDROID_LOG_ERROR, kTag, "D4U gRPC CA hook failed");
-      return;
-    }
-    grpcHookInstalled.store(true);
-  }
-  if (!enabled.load() || installed.load() || !name || !std::string_view(name).ends_with("libunity.so")) {
     return;
   }
-  std::lock_guard lock(unityInstallMutex);
-  if (!enabled.load() || installed.load()) return;
-  dl_iterate_phdr(inspectLibrary, nullptr);
+  unityLoad.handle(name, [] {
+    return enabled.load() && dl_iterate_phdr(inspectLibrary, nullptr) != 0;
+  }, notifyTerminal);
 }
 } // 無名名前空間
 
@@ -257,15 +286,35 @@ LibraryLoaded native_init(const NativeApi *api) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_net_ryuya_1dev_legacygametools_nativebridge_NativeBindings_configure(JNIEnv *, jclass, jboolean value) {
-  enabled = value;
-  if (!enabled) {
-    report("disabled");
+Java_net_ryuya_1dev_legacygametools_nativebridge_NativeBindings_configure(
+    JNIEnv *env, jclass, jboolean value, jobject callback) {
+  JavaVM *vm = nullptr;
+  jmethodID method = nullptr;
+  jobject reference = nullptr;
+  if (value && callback) {
+    if (env->GetJavaVM(&vm) != JNI_OK) return;
+    jclass type = env->GetObjectClass(callback);
+    if (!type) return;
+    method = env->GetMethodID(type, "run", "()V");
+    env->DeleteLocalRef(type);
+    if (!method) return;
+    reference = env->NewGlobalRef(callback);
+    if (!reference) return;
   }
+  {
+    std::lock_guard lock(statusMutex);
+    if (terminalCallback) env->DeleteGlobalRef(terminalCallback);
+    terminalCallback = reference;
+    runCallback = method;
+    callbackVm = vm;
+    enabled.store(value);
+  }
+  if (!value) report("disabled");
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_net_ryuya_1dev_legacygametools_nativebridge_NativeBindings_configureGrpcCa(JNIEnv *env, jclass, jstring path) {
+  if (!enabled.load() || !path) return;
   const char *filename = env->GetStringUTFChars(path, nullptr);
   if (!filename) return;
   std::ifstream file(filename);

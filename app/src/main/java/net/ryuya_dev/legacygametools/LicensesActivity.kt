@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -35,6 +37,7 @@ import com.google.android.material.divider.MaterialDivider
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.textview.MaterialTextView
+import java.io.Reader
 
 class LicensesActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
@@ -49,6 +52,14 @@ class LicensesActivity : AppCompatActivity() {
     private var showingNotice = false
     private var bodyOffset = 0
     private var noticeOffset = 0
+    private var pendingScroll = 0
+    private var pendingRestore: Bundle? = null
+    private var requestId = 0
+    private val main = Handler(Looper.getMainLooper())
+
+    private companion object {
+        val worker = BackgroundExecutors.serial("LegacyGameTools-Licenses", daemon = true)
+    }
 
     private val detailBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = showCatalog()
@@ -89,21 +100,40 @@ class LicensesActivity : AppCompatActivity() {
         }
         root.addView(toolbar, -1, -2)
         onBackPressedDispatcher.addCallback(this, detailBack)
-        entries = runCatching {
-            parseLicenses(getString(R.string.app_name)) { path ->
-                assets.open(path).bufferedReader().use { it.readText() }
-            }
-        }.getOrElse {
-            toolbar.setTitle(R.string.licenses)
-            root.addView(label(getString(R.string.license_reader_error)).apply { gravity = Gravity.CENTER })
-            return
+        toolbar.setTitle(R.string.licenses)
+        pendingRestore = state
+        val app = getString(R.string.app_name)
+        load({ open -> LicenseCatalog.load(app, open) }) { result ->
+            entries = result
+            pendingRestore = null
+            query = state?.getString("query").orEmpty()
+            first = state?.getInt("first") ?: 0
+            offset = state?.getInt("offset") ?: 0
+            val id = state?.getString("entry")
+            val item = entries.find { it.id == id }
+            if (item == null) showCatalog() else showDetail(item, state)
         }
-        query = state?.getString("query").orEmpty()
-        first = state?.getInt("first") ?: 0
-        offset = state?.getInt("offset") ?: 0
-        val id = state?.getString("entry")
-        val item = entries.find { it.id == id }
-        if (item == null) showCatalog() else showDetail(item, state)
+    }
+
+    private fun <T> load(read: ((String) -> Reader) -> T, display: (T) -> Unit) {
+        val request = ++requestId
+        val manager = applicationContext.assets
+        worker.execute {
+            val result = runCatching { read { path -> manager.open(path).bufferedReader() } }
+            main.post {
+                // 読み込み中に戻った画面や再生成前の画面へ古い本文を描画しない。
+                if (request != requestId || isFinishing || isDestroyed) return@post
+                result.onSuccess(display).onFailure {
+                    root.addView(label(getString(R.string.license_reader_error)).apply { gravity = Gravity.CENTER })
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        requestId++
+        main.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     private fun rememberPosition() {
@@ -114,19 +144,22 @@ class LicensesActivity : AppCompatActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        pendingRestore?.let { outState.putAll(it) }
         super.onSaveInstanceState(outState)
+        if (pendingRestore != null) return
         rememberPosition()
         outState.putInt("first", first)
         outState.putInt("offset", offset)
         outState.putString("query", query)
         outState.putString("entry", selected?.id)
-        outState.putInt("scroll", reader?.scrollY ?: 0)
+        outState.putInt("scroll", reader?.scrollY ?: pendingScroll)
         outState.putBoolean("notice", showingNotice)
         outState.putInt("bodyOffset", bodyOffset)
         outState.putInt("noticeOffset", noticeOffset)
     }
 
     private fun showCatalog() {
+        requestId++
         detailBack.isEnabled = false
         selected = null
         reader = null
@@ -196,74 +229,98 @@ class LicensesActivity : AppCompatActivity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val item = items[position]
-            val start = items.getOrNull(position - 1)?.isApp != item.isApp
-            val end = items.getOrNull(position + 1)?.isApp != item.isApp
-            val group = column()
-            if (start) {
-                val title = if (item.isApp) R.string.catalog_app else R.string.catalog_libraries
-                group.addView(label(getString(title), Style.TextAppearance_Material3_TitleSmall,
-                    androidx.appcompat.R.attr.colorPrimary).apply {
-                    isAccessibilityHeading = true
-                    setPadding(dp(8), dp(18), dp(8), dp(8))
-                })
-            }
+            val holder = convertView?.tag as? ViewHolder ?: ViewHolder()
+            holder.bind(
+                item,
+                start = items.getOrNull(position - 1)?.isApp != item.isApp,
+                end = items.getOrNull(position + 1)?.isApp != item.isApp,
+            )
+            return holder.group
+        }
+    }
+
+    private inner class ViewHolder {
+        val group = column()
+        private val heading = label("", Style.TextAppearance_Material3_TitleSmall,
+            androidx.appcompat.R.attr.colorPrimary).apply {
+            isAccessibilityHeading = true
+            setPadding(dp(8), dp(18), dp(8), dp(8))
+        }
+        private val metadata = Metadata(detail = false)
+        private val divider = MaterialDivider(this@LicensesActivity).apply {
+            dividerInsetStart = dp(16)
+            dividerInsetEnd = dp(16)
+        }
+        private val container = card(20)
+        private lateinit var current: LicenseEntry
+
+        init {
             val row = LinearLayout(this@LicensesActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(64)
                 setPadding(dp(16), dp(12), dp(16), dp(12))
-                addView(metadata(item, false), LayoutParams(0, -2, 1f))
+                addView(metadata.body, LayoutParams(0, -2, 1f))
                 addView(label("›").apply {
                     textSize = 20f
                     gravity = Gravity.END
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, dp(20), -2)
             }
-            val card = card(20).apply {
-                val top = if (start) dp(20).toFloat() else 0f
-                val bottom = if (end) dp(20).toFloat() else 0f
-                shapeAppearanceModel = shapeAppearanceModel.toBuilder()
-                    .setTopLeftCornerSize(top).setTopRightCornerSize(top)
-                    .setBottomLeftCornerSize(bottom).setBottomRightCornerSize(bottom).build()
-                setOnClickListener { showDetail(item, null) }
-                addView(column().apply {
-                    addView(row, -1, -2)
-                    if (!end) addView(MaterialDivider(context).apply {
-                        dividerInsetStart = dp(16)
-                        dividerInsetEnd = dp(16)
-                    }, -1, -2)
-                }, -1, -2)
-            }
-            group.addView(card, -1, -2)
-            group.setOnClickListener { card.performClick() }
+            container.addView(column().apply {
+                addView(row, -1, -2)
+                addView(this@ViewHolder.divider, -1, -2)
+            }, -1, -2)
+            container.setOnClickListener { showDetail(current, null) }
+            group.addView(heading)
+            group.addView(container, -1, -2)
+            group.setOnClickListener { container.performClick() }
             group.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            return group
+            group.tag = this
+        }
+
+        fun bind(item: LicenseEntry, start: Boolean, end: Boolean) {
+            current = item
+            metadata.bind(item)
+            heading.visibility = if (start) View.VISIBLE else View.GONE
+            heading.setText(if (item.isApp) R.string.catalog_app else R.string.catalog_libraries)
+            divider.visibility = if (end) View.GONE else View.VISIBLE
+            val top = if (start) dp(20).toFloat() else 0f
+            val bottom = if (end) dp(20).toFloat() else 0f
+            container.shapeAppearanceModel = container.shapeAppearanceModel.toBuilder()
+                .setTopLeftCornerSize(top).setTopRightCornerSize(top)
+                .setBottomLeftCornerSize(bottom).setBottomRightCornerSize(bottom).build()
         }
     }
 
-    private fun metadata(item: LicenseEntry, detail: Boolean): LinearLayout {
+    private inner class Metadata(detail: Boolean) {
         val body = column()
-        val titleStyle = if (detail) Style.TextAppearance_Material3_TitleLarge
-            else Style.TextAppearance_Material3_TitleMedium
-        body.addView(label(item.title, titleStyle, Attr.colorOnSurface))
-        val meta = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val ink = if (detail) Attr.colorOnPrimaryContainer else Attr.colorOnSecondaryContainer
-        meta.addView(label(item.license, Style.TextAppearance_Material3_LabelSmall, ink).apply {
+        private val heading = label("", if (detail) Style.TextAppearance_Material3_TitleLarge
+            else Style.TextAppearance_Material3_TitleMedium, Attr.colorOnSurface)
+        private val license = label("", Style.TextAppearance_Material3_LabelSmall,
+            if (detail) Attr.colorOnPrimaryContainer else Attr.colorOnSecondaryContainer).apply {
             background = rounded(if (detail) Attr.colorPrimaryContainer else Attr.colorSecondaryContainer, 999)
             setPadding(dp(8), dp(2), dp(8), dp(2))
-        }, -2, -2)
-        if (item.version.isNotBlank()) {
-            meta.addView(label(item.version, Style.TextAppearance_Material3_BodySmall).apply {
-                setPaddingRelative(dp(8), 0, 0, 0)
-            })
         }
-        body.addView(meta, LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        if (detail && !item.isApp) {
-            body.addView(label(item.id, Style.TextAppearance_Material3_BodySmall).apply {
-                setPadding(0, dp(8), 0, 0)
-            })
-            if (item.reference) body.addView(label(getString(R.string.catalog_reference)))
+        private val version = label("", Style.TextAppearance_Material3_BodySmall).apply {
+            setPaddingRelative(dp(8), 0, 0, 0)
         }
-        return body
+
+        init {
+            body.addView(heading)
+            val meta = LinearLayout(this@LicensesActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(license, -2, -2)
+                addView(version)
+            }
+            body.addView(meta, LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        }
+
+        fun bind(item: LicenseEntry) {
+            heading.text = item.title
+            license.text = item.license
+            version.text = item.version
+            version.visibility = if (item.version.isBlank()) View.GONE else View.VISIBLE
+        }
     }
 
     private fun showDetail(item: LicenseEntry, state: Bundle?) {
@@ -274,10 +331,18 @@ class LicensesActivity : AppCompatActivity() {
         WindowCompat.getInsetsController(window, root).hide(Type.ime())
         root.removeViews(1, root.childCount - 1)
         toolbar.title = item.title
+        showingNotice = state?.getBoolean("notice") == true && item.notice.isNotBlank()
+        bodyOffset = state?.getInt("bodyOffset") ?: 0
+        noticeOffset = state?.getInt("noticeOffset") ?: 0
+        pendingScroll = state?.getInt("scroll") ?: 0
+        load({ open -> item.body.read(open) }) { body -> displayDetail(item, body) }
+    }
+
+    private fun displayDetail(item: LicenseEntry, body: String) {
         toolbar.menu.add(android.R.string.copy).apply {
             setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             setOnMenuItemClickListener {
-                val text = if (showingNotice) item.notice else item.body
+                val text = if (showingNotice) item.notice else body
                 getSystemService(ClipboardManager::class.java)?.let { clipboard ->
                     clipboard.setPrimaryClip(ClipData.newPlainText(item.title, text))
                     Toast.makeText(this@LicensesActivity, R.string.catalog_copied, Toast.LENGTH_SHORT).show()
@@ -293,9 +358,6 @@ class LicensesActivity : AppCompatActivity() {
         reader = scroll
         scroll.addView(content, -1, -2)
         root.addView(scroll, LayoutParams(-1, 0, 1f))
-        showingNotice = state?.getBoolean("notice") == true && item.notice.isNotBlank()
-        bodyOffset = state?.getInt("bodyOffset") ?: 0
-        noticeOffset = state?.getInt("noticeOffset") ?: 0
         if (item.notice.isNotBlank()) {
             val buttons = MaterialButtonToggleGroup(this)
             buttons.isSingleSelection = true
@@ -316,16 +378,16 @@ class LicensesActivity : AppCompatActivity() {
                     val index = content.childCount - 1
                     val params = content.getChildAt(index).layoutParams
                     content.removeViewAt(index)
-                    content.addView(readerCard(if (showingNotice) item.notice else item.body), params)
+                    content.addView(readerCard(if (showingNotice) item.notice else body), params)
                     scroll.post { scroll.scrollTo(0, if (showingNotice) noticeOffset else bodyOffset) }
                 }
             }
             content.addView(buttons, LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
-        content.addView(readerCard(if (showingNotice) item.notice else item.body), LayoutParams(-1, -2).apply {
+        content.addView(readerCard(if (showingNotice) item.notice else body), LayoutParams(-1, -2).apply {
             topMargin = dp(16)
         })
-        scroll.post { scroll.scrollTo(0, state?.getInt("scroll") ?: 0) }
+        scroll.post { scroll.scrollTo(0, pendingScroll) }
     }
 
     private fun readerCard(value: String): MaterialCardView = card(16).apply {
@@ -342,7 +404,15 @@ class LicensesActivity : AppCompatActivity() {
 
     private fun metaCard(item: LicenseEntry) = card(20).apply {
         setContentPadding(dp(16), dp(16), dp(16), dp(16))
-        addView(metadata(item, true), -1, -2)
+        val metadata = Metadata(detail = true)
+        metadata.bind(item)
+        if (!item.isApp) {
+            metadata.body.addView(label(item.id, Style.TextAppearance_Material3_BodySmall).apply {
+                setPadding(0, dp(8), 0, 0)
+            })
+            if (item.reference) metadata.body.addView(label(getString(R.string.catalog_reference)))
+        }
+        addView(metadata.body, -1, -2)
     }
 
     private fun card(corners: Int) = MaterialCardView(this).apply {

@@ -137,9 +137,9 @@ class DexFeatureCacheTest {
     @Test
     fun writeToPreferencesIsolatesGamesByPackageAndFeatureAndUsesCommit() {
         val prefs = FakeSharedPreferences()
-        val sekaiOld = "${Games.SEKAI}|unity_window_focus|2|26|fp1|36|200005|1|/a|10|1|"
-        val sekaiNew = "${Games.SEKAI}|unity_window_focus|2|27|fp1|36|200005|1|/a|10|1|"
-        val d4uKey = "${Games.D4U}|unity_window_focus|2|27|fp1|36|100|1|/b|20|1|"
+        val sekaiOld = "${Games.SEKAI}|unity_window_focus|2|${BuildConfig.VERSION_CODE}|fp0|36|200005|1|/a|10|1|"
+        val sekaiNew = "${Games.SEKAI}|unity_window_focus|2|${BuildConfig.VERSION_CODE}|fp1|36|200005|1|/a|10|1|"
+        val d4uKey = "${Games.D4U}|unity_window_focus|2|${BuildConfig.VERSION_CODE}|fp1|36|100|1|/b|20|1|"
 
         assertTrue(
             DexFeatureCache.writeToPreferences(
@@ -179,7 +179,7 @@ class DexFeatureCacheTest {
 
     @Test
     fun configProviderWriteValidationRejectsInvalidStateOversizedArraysAndCrossGameKeys() {
-        val validKey = "${Games.SEKAI}|unity_window_focus|2|27|fp1|36|200005|1|/a|10|1|"
+        val validKey = "${Games.SEKAI}|unity_window_focus|2|${BuildConfig.VERSION_CODE}|fp1|36|200005|1|/a|10|1|"
         assertTrue(
             DexFeatureCache.isValidWritePayload(
                 callerPackage = Games.SEKAI,
@@ -254,6 +254,29 @@ class DexFeatureCacheTest {
         // 読込キーも呼び出し元ゲーム一致を検証
         assertTrue(DexFeatureCache.isValidReadKey(Games.SEKAI, validKey))
         assertFalse(DexFeatureCache.isValidReadKey(Games.D4U, validKey))
+    }
+
+    @Test
+    fun staleWorkerCannotReplaceOrEvictCurrentEntry() {
+        val prefs = FakeSharedPreferences()
+        val prefix = "${Games.SEKAI}|unity_window_focus|2|"
+        val current = "$prefix${BuildConfig.VERSION_CODE}|fp|36|200005|1|/a|10|1|"
+        val stale = "$prefix${BuildConfig.VERSION_CODE - 1}|fp|36|200005|1|/a|10|1|"
+        val state = DexFeatureCache.STATE_READY
+        val keys = listOf("class")
+        assertTrue(DexFeatureCache.writeToPreferences(prefs, current, state, keys, listOf("Current")))
+        assertFalse(DexFeatureCache.isValidWritePayload(Games.SEKAI, stale, state, keys, listOf("Stale")))
+        assertFalse(DexFeatureCache.writeToPreferences(prefs, stale, state, keys, listOf("Stale")))
+        assertEquals("ready\nclass=Current", prefs.getString(current, null))
+        assertFalse(prefs.contains(stale))
+        assertEquals(1, prefs.commitCount)
+
+        val entry = DexFeatureCache.CachedEntry(state, mapOf("class" to "Stale"))
+        var writes = 0
+        assertNull(DexFeatureCache.publish(current, entry, { false }) { writes++ })
+        assertEquals(0, writes)
+        var active = true
+        assertNull(DexFeatureCache.publish(current, entry, { active }) { active = false })
     }
 
     /** SharedPreferences の commit() / apply() 呼び出し回数を検証するテスト用フェイク実装。 */
