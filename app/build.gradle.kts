@@ -23,14 +23,14 @@ android {
         applicationId = "net.ryuya_dev.legacygametools"
         minSdk = 36
         targetSdk = 37
-        versionCode = 36
-        versionName = "0.2.25"
+        versionCode = 37
+        versionName = "0.2.26"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
     }
     androidResources {
-        // 対応ロケール（英語・日本語）のみ保持し依存ライブラリの不要翻訳を除外
-        localeFilters += listOf("en", "ja")
+        // 対応ロケール（英語・日本語・韓国語・中国語（簡体字））のみ保持し依存ライブラリの不要翻訳を除外
+        localeFilters += listOf("en", "ja", "ko", "zh-rCN")
     }
     dependenciesInfo {
         // Play ストア向け依存メタデータを APK / Bundle に含めない

@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">Legacy Game Tools</string>
+    <string name="description">지원되는 구버전 게임의 실행 호환성을 개선합니다</string>
+    <string name="heading">게임 실행 호환성</string>
+    <string name="setup">Vector(Xposed API 102)에서 이 모듈을 활성화하고 지원되는 게임 2종을 선택한 뒤 각 게임을 종료했다가 다시 실행하세요. 기기를 재부팅할 필요는 없습니다.</string>
+    <string name="compatibility">호환성 수정 사용</string>
+    <string name="restart_note">변경 사항은 게임 프로세스를 다음에 다시 시작할 때 적용됩니다.</string>
+    <string name="open_game">게임 열기</string>
+    <string name="not_installed">미설치</string>
+    <string name="not_installed_preconfigure">미리 설정할 수 있습니다. 게임을 설치하고 실행하면 다음부터 수정이 적용됩니다.</string>
+    <string name="not_run">아직 확인하지 않음</string>
+    <string name="active">호환성 수정 활성화됨</string>
+    <string name="last_status">마지막 실행: %1$s</string>
+    <string name="disabled">호환성 수정 꺼짐</string>
+    <string name="unsupported">이 엔진 버전은 지원되지 않습니다</string>
+    <string name="failed">호환성 수정을 불러올 수 없습니다</string>
+    <string name="waiting">게임 엔진 실행 대기 중</string>
+    <string name="scope_note">지원 대상: D4DJ D4U 1.2.1 및 기기에 설치된 「セカイ」 1.0.0(com.sega.pjsekai.re) arm64 버전. 구버전 Unity의 메모리 추적 충돌을 수정합니다. 게임 콘텐츠를 제공하거나 온라인 서비스를 복구하지 않습니다.</string>
+    <string name="about">정보</string>
+    <string name="source">소스 코드</string>
+    <string name="no_browser_found">이 링크를 열 수 있는 브라우저 앱을 찾을 수 없습니다.</string>
+    <string name="licenses">오픈소스 라이선스</string>
+    <string name="close">닫기</string>
+    <string name="prevent_life_loss">라이브 중 라이프 감소 방지</string>
+    <string name="prevent_life_loss_note">지원되는 세카이 체험판에서 기본적으로 켜져 있습니다. Miss 판정과 점수는 그대로 유지됩니다. 호환성 수정이 켜져 있어야 적용됩니다.</string>
+    <string name="title_tap">탭하여 타이틀 콜 건너뛰기</string>
+    <string name="fast_transition">라이브 로딩 전환 단축</string>
+    <string name="fast_transition_note">흰색 전환 애니메이션을 단축합니다. 에셋 로딩, 오디오 준비 및 곡 타이밍 동기화는 유지됩니다.</string>
+    <string name="crash_guard_blocked">충돌 보호로 인해 일시 중지됨</string>
+    <string name="crash_guard_reset">충돌 보호 재설정</string>
+    <string name="crash_guard_reset_confirm">%1$s의 충돌 보호를 해제하고 다음 실행 시 호환성 훅을 다시 활성화할까요?</string>
+    <string name="crash_guard_reset_action">재설정</string>
+    <string name="crash_guard_reset_done">충돌 보호가 재설정되었습니다. 훅을 다시 활성화하려면 게임을 다시 실행하세요.</string>
+</resources>
