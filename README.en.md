@@ -1,8 +1,8 @@
 # Legacy Game Tools
 
-**Requires** a rooted ARM64 device running Android 16 (API 36) or later and a framework that supports `Xposed API 102`, such as Vector.
+[日本語](README.md) · English · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
-[日本語](README.md) · English
+**Requires** a rooted ARM64 device running Android 16 (API 36) or later and a framework that supports `Xposed API 102`, such as Vector.
 
 Legacy Game Tools is a compatibility module that fixes startup crashes in the D4DJ D4U and SEKAI demos on modern Android devices. You can enable the fix separately for each game. SEKAI also has options for life loss and wait times.
 
@@ -41,11 +41,26 @@ These features require **1.0.0 / code 200005** with **Enable compatibility fix**
 - Turn on **Material You (Dynamic Color)** in the Material 3 interface to match the app colors to your wallpaper. The app uses the default blue theme when the switch is off or the device does not support Dynamic Color.
 - The full-screen **Open source licenses** view lists licenses and attribution notices for the app and individual components. Search by name, license, or ID and copy the displayed license text or notice.
 
+## Supported languages
+
+The app supports all 10 languages and integrates with Android 13+ per-app language settings (`android:localeConfig`):
+
+- 日本語 (`ja`)
+- English (`en`)
+- 한국어 (`ko`)
+- 简体中文 (`zh-CN`)
+- 繁體中文 (`zh-TW`)
+- Русский (`ru`)
+- Português (Brasil) (`pt-BR`)
+- Bahasa Indonesia (`id`)
+- Türkçe (`tr`)
+- Español (`es`)
+
 ## Safety and performance
 
 ### Crash protection (CrashGuard)
 
-CrashGuard ignores crashes while the compatibility fix is off. If a game crashes or otherwise fails to complete startup three times in a row, CrashGuard automatically pauses compatibility hooks for that game starting on the next launch. When counting failures, it ignores earlier attempts if more than 10 minutes have passed since the previous launch.
+CrashGuard ignores crashes while the compatibility fix is off. If a game crashes or otherwise fails to complete startup three times in a row, CrashGuard automatically pauses compatibility hooks for that game starting on the next launch. It checks `ApplicationExitInfo` so benign process exits are not mistakenly counted as crashes, and when counting failures it ignores earlier attempts if more than 10 minutes have passed since the previous launch.
 
 If the app shows **Paused by crash protection**, select **Reset crash protection** for that game and confirm. The hooks are re-enabled on the next game launch. Protection also resets automatically when the module, game, or OS build changes.
 
@@ -59,13 +74,13 @@ Hooks that need settings or cached results wait for the [first unlock after boot
 
 ### Size optimizations and hot reload
 
-Release builds use R8 to optimize code and limit DEX memory use in the game process. Packaging native libraries only for `arm64-v8a` and keeping only English and Japanese language resources also reduces APK size.
+Release builds use R8 to optimize code and limit DEX memory use in the game process. Packaging native libraries only for `arm64-v8a` and keeping only the 10 supported locales (`en`, `ja`, `ko`, `zh-rCN`, `zh-rTW`, `ru`, `pt-rBR`, `in`, `tr`, `es`) also reduces APK size.
 
 Once the game loads the native compatibility library, the module declines hot reloads. Close the game completely and reopen it to apply an update.
 
 ## Installation and use
 
-1. Install the signed release APK from [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases) or [Android Mods Manager](https://github.com/Android-Mods-Tools/AndroidModsManager). The latest stable release is **v0.2.23**. You can check for and install stable updates in Android Mods Manager.
+1. Install the signed release APK from [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases) or [Android Mods Manager](https://github.com/Android-Mods-Tools/AndroidModsManager). You can check for and install stable updates in Android Mods Manager.
 2. On your rooted device, enable Legacy Game Tools in Vector or another framework that supports `Xposed API 102`. Select only the two demos listed above. You do not need to select SystemUI or the system framework.
 3. In Legacy Game Tools, make sure **Enable compatibility fix** is on for the game you want to use. Adjust the SEKAI options as needed.
 4. If the game is running, close it completely and reopen it. You do not need to modify the game APK or saved data, or reboot the device.

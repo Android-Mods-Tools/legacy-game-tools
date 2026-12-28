@@ -1,8 +1,8 @@
 # Legacy Game Tools
 
-**動作要件**　ARM64 版 Android 16（API 36）以降、root 環境、Vector などの `Xposed API 102` 対応フレームワーク
+日本語 · [English](README.en.md) · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
-日本語 · [English](README.en.md)
+**動作要件**　ARM64 版 Android 16（API 36）以降、root 環境、Vector などの `Xposed API 102` 対応フレームワーク
 
 Legacy Game Tools は、グルミクD4U とセカイの体験版が現在の Android で起動直後にクラッシュする問題を修正する互換モジュールです。ゲームごとに有効にでき、セカイではライフや待ち時間も設定できます。
 
@@ -41,11 +41,26 @@ Legacy Game Tools は、グルミクD4U とセカイの体験版が現在の And
 - Material 3 の設定画面で **Material You（Dynamic Color）** を ON にすると、壁紙の色に合わせたテーマになります。OFF の場合や非対応端末では標準のブルーテーマを使います。
 - 全画面の **「オープンソースライセンス」** では、このアプリと各コンポーネントのライセンスや帰属表示を確認できます。名前・ライセンス・ID で検索でき、表示中の本文や通知をコピーできます。
 
+## 対応言語
+
+アプリは全 10 言語に対応しています。Android 13 以降の OS「アプリの言語」設定（`android:localeConfig`）からアプリ単体の表示言語を切り替えられます。
+
+- 日本語（`ja`）
+- English（`en`）
+- 한국어（`ko`）
+- 简体中文（`zh-CN`）
+- 繁體中文（`zh-TW`）
+- Русский（`ru`）
+- Português (Brasil)（`pt-BR`）
+- Bahasa Indonesia（`id`）
+- Türkçe（`tr`）
+- Español（`es`）
+
 ## 安全性とパフォーマンス設計
 
 ### クラッシュ保護（CrashGuard）
 
-互換修正を OFF にしている間のクラッシュは数えません。互換修正が ON のときにクラッシュなどで正常な起動を 3 回連続で確認できないと、次回起動からそのゲームの互換フックを自動で一時停止します。回数を数える際、前の起動から 10 分を超えていれば、それまでの失敗は含めません。
+互換修正を OFF にしている間のクラッシュは数えません。互換修正が ON のときにクラッシュなどで正常な起動を 3 回連続で確認できないと、次回起動からそのゲームの互換フックを自動で一時停止します。`ApplicationExitInfo` により通常のプロセス終了を誤検知しないよう判定し、前の起動から 10 分を超えていれば、それまでの失敗は含めません。
 
 アプリに「クラッシュ保護により一時停止中」と表示されたら、そのゲームの **「クラッシュ保護を解除」** を選んで確定します。次にゲームを起動すると互換フックが再び有効になります。モジュール・ゲーム・OS ビルドのいずれかが更新された場合も自動で解除されます。
 
@@ -59,13 +74,13 @@ Legacy Game Tools は、グルミクD4U とセカイの体験版が現在の And
 
 ### 軽量化とホットリロード
 
-リリース版は R8 でコードを最適化し、対象ゲームのプロセスで DEX が使うメモリを抑えます。さらに、ネイティブライブラリを `arm64-v8a` に、言語リソースを日本語と英語に限定して APK を小さくしています。
+リリース版は R8 でコードを最適化し、対象ゲームのプロセスで DEX が使うメモリを抑えます。さらに、ネイティブライブラリを `arm64-v8a` に、言語リソースを対応 10 言語（`en`, `ja`, `ko`, `zh-rCN`, `zh-rTW`, `ru`, `pt-rBR`, `in`, `tr`, `es`）に限定して APK を小さくしています。
 
 ゲームが互換修正のネイティブライブラリを読み込んだ後は、ホットリロードを見送ります。更新を反映するには、ゲームを完全に終了してから開き直してください。
 
 ## インストールと使い方
 
-1. [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases) または [Android Mods Manager](https://github.com/Android-Mods-Tools/AndroidModsManager) から署名済みのリリース APK をインストールします。最新安定版は **v0.2.23** です。Android Mods Manager では安定版の更新確認とインストールができます。
+1. [GitHub Releases](https://github.com/Android-Mods-Tools/legacy-game-tools/releases) または [Android Mods Manager](https://github.com/Android-Mods-Tools/AndroidModsManager) から署名済みのリリース APK をインストールします。Android Mods Manager では安定版の更新確認とインストールができます。
 2. root 環境で Vector などの `Xposed API 102` 対応フレームワークを開き、Legacy Game Tools を有効にします。対象には上記の体験版 2 本だけを選択します。SystemUI やシステムフレームワークは不要です。
 3. Legacy Game Tools で対象ゲームの **「起動互換修正を使う」** が ON になっていることを確認します。セカイでは必要に応じて各オプションも設定します。
 4. ゲームが起動中なら、完全に終了してから開き直します。ゲームの APK や保存データの変更、端末の再起動は不要です。
