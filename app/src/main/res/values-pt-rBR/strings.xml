@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">Legacy Game Tools</string>
+    <string name="description">Correções de compatibilidade para jogos antigos suportados</string>
+    <string name="heading">Compatibilidade de jogos</string>
+    <string name="setup">Ative este módulo no Vector (Xposed API 102), selecione os dois jogos suportados e depois feche e reabra cada jogo. Não é necessário reiniciar o dispositivo.</string>
+    <string name="compatibility">Ativar correção de compatibilidade</string>
+    <string name="restart_note">As alterações entram em vigor na próxima vez que o processo do jogo for iniciado.</string>
+    <string name="open_game">Abrir jogo</string>
+    <string name="not_installed">Não instalado</string>
+    <string name="not_installed_preconfigure">Você já pode configurar isto agora. A correção será aplicada depois que o jogo for instalado e iniciado.</string>
+    <string name="not_run">Ainda não verificado</string>
+    <string name="active">Compatibilidade ativada</string>
+    <string name="last_status">Última execução: %1$s</string>
+    <string name="disabled">Compatibilidade desativada</string>
+    <string name="unsupported">Esta versão do motor não é suportada</string>
+    <string name="failed">Não foi possível carregar a compatibilidade</string>
+    <string name="waiting">Aguardando o motor do jogo</string>
+    <string name="scope_note">Suporta D4DJ D4U 1.2.1 e o セカイ 1.0.0 instalado (com.sega.pjsekai.re), arm64. Corrige uma falha antiga de rastreamento de memória do Unity. Não fornece conteúdo de jogos nem restaura serviços online.</string>
+    <string name="about">Sobre</string>
+    <string name="source">Código-fonte</string>
+    <string name="no_browser_found">Nenhum navegador encontrado para abrir este link.</string>
+    <string name="licenses">Licenças de código aberto</string>
+    <string name="close">Fechar</string>
+    <string name="prevent_life_loss">Evitar perda de vida durante as apresentações</string>
+    <string name="prevent_life_loss_note">Ativado por padrão para a versão de teste suportada do Sekai. Os julgamentos Miss e a pontuação permanecem inalterados. Requer que a correção de compatibilidade esteja ativada.</string>
+    <string name="title_tap">Tocar para pular a chamada do título</string>
+    <string name="fast_transition">Encurtar transições de carregamento da apresentação</string>
+    <string name="fast_transition_note">Encurta a animação de transição branca. O carregamento de recursos, o preparo de áudio e a sincronização da música são preservados.</string>
+    <string name="crash_guard_blocked">Pausado pela proteção contra falhas</string>
+    <string name="crash_guard_reset">Redefinir proteção contra falhas</string>
+    <string name="crash_guard_reset_confirm">Limpar a proteção contra falhas de %1$s e reativar os hooks de compatibilidade na próxima execução?</string>
+    <string name="crash_guard_reset_action">Redefinir</string>
+    <string name="crash_guard_reset_done">Proteção contra falhas redefinida. Abra o jogo novamente para reativar os hooks.</string>
+</resources>

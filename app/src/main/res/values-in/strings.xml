@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">Legacy Game Tools</string>
+    <string name="description">Perbaikan kompatibilitas untuk game lama yang didukung</string>
+    <string name="heading">Kompatibilitas game</string>
+    <string name="setup">Aktifkan modul ini di Vector (Xposed API 102), pilih dua game yang didukung, lalu tutup dan buka kembali masing-masing game. Tidak perlu memulai ulang perangkat.</string>
+    <string name="compatibility">Aktifkan perbaikan kompatibilitas</string>
+    <string name="restart_note">Perubahan berlaku saat proses game dimulai kembali berikutnya.</string>
+    <string name="open_game">Buka game</string>
+    <string name="not_installed">Belum terpasang</string>
+    <string name="not_installed_preconfigure">Anda dapat mengaturnya sekarang. Perbaikan akan berlaku setelah game terpasang dan dijalankan.</string>
+    <string name="not_run">Belum diperiksa</string>
+    <string name="active">Kompatibilitas aktif</string>
+    <string name="last_status">Peluncuran terakhir: %1$s</string>
+    <string name="disabled">Kompatibilitas dinonaktifkan</string>
+    <string name="unsupported">Versi engine ini tidak didukung</string>
+    <string name="failed">Gagal memuat perbaikan kompatibilitas</string>
+    <string name="waiting">Menunggu engine game</string>
+    <string name="scope_note">Mendukung D4DJ D4U 1.2.1 dan セカイ 1.0.0 yang terpasang (com.sega.pjsekai.re), arm64. Memperbaiki crash pelacakan memori Unity versi lama. Tidak menyediakan konten game atau memulihkan layanan daring.</string>
+    <string name="about">Tentang</string>
+    <string name="source">Kode sumber</string>
+    <string name="no_browser_found">Tidak ditemukan aplikasi peramban untuk membuka tautan ini.</string>
+    <string name="licenses">Lisensi sumber terbuka</string>
+    <string name="close">Tutup</string>
+    <string name="prevent_life_loss">Cegah pengurangan nyawa saat live</string>
+    <string name="prevent_life_loss_note">Aktif secara bawaan untuk versi uji coba Sekai yang didukung. Penilaian Miss dan skor tetap tidak berubah. Memerlukan perbaikan kompatibilitas dalam keadaan aktif.</string>
+    <string name="title_tap">Ketuk untuk melewati panggilan judul</string>
+    <string name="fast_transition">Persingkat transisi pemuatan live</string>
+    <string name="fast_transition_note">Mempersingkat animasi transisi putih. Pemuatan aset, kesiapan audio, dan sinkronisasi lagu tetap dipertahankan.</string>
+    <string name="crash_guard_blocked">Dijeda oleh perlindungan crash</string>
+    <string name="crash_guard_reset">Reset perlindungan crash</string>
+    <string name="crash_guard_reset_confirm">Hapus perlindungan crash untuk %1$s dan aktifkan kembali hook kompatibilitas pada peluncuran berikutnya?</string>
+    <string name="crash_guard_reset_action">Reset</string>
+    <string name="crash_guard_reset_done">Perlindungan crash telah direset. Buka kembali game untuk mengaktifkan ulang hook.</string>
+</resources>

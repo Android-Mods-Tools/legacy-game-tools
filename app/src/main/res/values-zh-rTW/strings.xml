@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">Legacy Game Tools</string>
+    <string name="description">為支援的舊版遊戲提供相容性修正</string>
+    <string name="heading">遊戲啟動相容性</string>
+    <string name="setup">請在 Vector（Xposed API 102）中啟用此模組，勾選兩款支援的遊戲，接著關閉並重新開啟各款遊戲即可套用。無需重新啟動裝置。</string>
+    <string name="compatibility">啟用啟動相容性修正</string>
+    <string name="restart_note">變更將於下次重新啟動遊戲程序時套用。</string>
+    <string name="open_game">開啟遊戲</string>
+    <string name="not_installed">尚未安裝</string>
+    <string name="not_installed_preconfigure">可先預先設定。安裝遊戲並於下次啟動時即會自動套用修正。</string>
+    <string name="not_run">尚未檢查</string>
+    <string name="active">相容性修正已啟用</string>
+    <string name="last_status">上次啟動：%1$s</string>
+    <string name="disabled">相容性修正已停用</string>
+    <string name="unsupported">不支援此引擎版本</string>
+    <string name="failed">無法載入相容性修正</string>
+    <string name="waiting">正在等待遊戲引擎啟動</string>
+    <string name="scope_note">支援 D4DJ D4U 1.2.1 與已安裝的 セカイ 1.0.0（com.sega.pjsekai.re）arm64 版本。修正舊版 Unity 記憶體追蹤導致的閃退問題。不提供遊戲內容，也不會恢復線上服務。</string>
+    <string name="about">關於</string>
+    <string name="source">原始碼</string>
+    <string name="no_browser_found">找不到可開啟此連結的瀏覽器應用程式。</string>
+    <string name="licenses">開放原始碼授權</string>
+    <string name="close">關閉</string>
+    <string name="prevent_life_loss">防止演出期間生命值減少</string>
+    <string name="prevent_life_loss_note">在支援的 Sekai 體驗版中預設為開啟。Miss 判定與分數維持不變。需同時啟用啟動相容性修正才會生效。</string>
+    <string name="title_tap">點選以略過標題語音</string>
+    <string name="fast_transition">縮短演出載入白色轉場</string>
+    <string name="fast_transition_note">縮短白色轉場動畫。資料載入、音訊準備與樂曲同步所需的等待時間仍會完整保留。</string>
+    <string name="crash_guard_blocked">因閃退保護而暫停</string>
+    <string name="crash_guard_reset">重設閃退保護</string>
+    <string name="crash_guard_reset_confirm">要清除 %1$s 的閃退保護，並在下次啟動時重新啟用相容性掛鉤嗎？</string>
+    <string name="crash_guard_reset_action">重設</string>
+    <string name="crash_guard_reset_done">已重設閃退保護。請重新啟動遊戲以重新啟用掛鉤。</string>
+</resources>

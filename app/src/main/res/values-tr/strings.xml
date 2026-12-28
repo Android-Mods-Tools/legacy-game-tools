@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">Legacy Game Tools</string>
+    <string name="description">Desteklenen eski oyunlar için uyumluluk düzeltmeleri</string>
+    <string name="heading">Oyun uyumluluğu</string>
+    <string name="setup">Bu modülü Vector (Xposed API 102) içinde etkinleştirin, desteklenen iki oyunu seçin, ardından her oyunu kapatıp yeniden açın. Cihazı yeniden başlatmanız gerekmez.</string>
+    <string name="compatibility">Uyumluluk düzeltmesini etkinleştir</string>
+    <string name="restart_note">Değişiklikler oyun süreci bir sonraki başlatılışında geçerli olur.</string>
+    <string name="open_game">Oyunu aç</string>
+    <string name="not_installed">Yüklü değil</string>
+    <string name="not_installed_preconfigure">Bunu şimdiden ayarlayabilirsiniz. Düzeltme, oyun yüklenip başlatıldıktan sonra uygulanır.</string>
+    <string name="not_run">Henüz kontrol edilmedi</string>
+    <string name="active">Uyumluluk etkin</string>
+    <string name="last_status">Son başlatma: %1$s</string>
+    <string name="disabled">Uyumluluk devre dışı</string>
+    <string name="unsupported">Bu oyun motoru sürümü desteklenmiyor</string>
+    <string name="failed">Uyumluluk düzeltmesi yüklenemedi</string>
+    <string name="waiting">Oyun motoru bekleniyor</string>
+    <string name="scope_note">D4DJ D4U 1.2.1 ve yüklü セカイ 1.0.0 (com.sega.pjsekai.re), arm64 sürümlerini destekler. Eski Unity bellek izleme çökmesini düzeltir. Oyun içeriği sağlamaz veya çevrimiçi hizmetleri geri yüklemez.</string>
+    <string name="about">Hakkında</string>
+    <string name="source">Kaynak kodu</string>
+    <string name="no_browser_found">Bu bağlantıyı açacak bir tarayıcı uygulaması bulunamadı.</string>
+    <string name="licenses">Açık kaynak lisansları</string>
+    <string name="close">Kapat</string>
+    <string name="prevent_life_loss">Canlı performans sırasında can kaybını önle</string>
+    <string name="prevent_life_loss_note">Desteklenen Sekai deneme sürümü için varsayılan olarak etkindir. Miss değerlendirmeleri ve puanlar değişmez. Uyumluluk düzeltmelerinin etkin olmasını gerektirir.</string>
+    <string name="title_tap">Başlık seslendirmesini atlamak için dokun</string>
+    <string name="fast_transition">Canlı yükleme geçişlerini kısalt</string>
+    <string name="fast_transition_note">Beyaz geçiş animasyonunu kısaltır. Varlık yükleme, ses hazırlığı ve şarkı zamanlaması korunur.</string>
+    <string name="crash_guard_blocked">Çökme koruması tarafından duraklatıldı</string>
+    <string name="crash_guard_reset">Çökme korumasını sıfırla</string>
+    <string name="crash_guard_reset_confirm">%1$s için çökme koruması temizlensin ve bir sonraki başlatmada uyumluluk kancaları yeniden etkinleştirilsin mi?</string>
+    <string name="crash_guard_reset_action">Sıfırla</string>
+    <string name="crash_guard_reset_done">Çökme koruması sıfırlandı. Kancaları yeniden etkinleştirmek için oyunu tekrar başlatın.</string>
+</resources>

@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">Legacy Game Tools</string>
+    <string name="description">Исправления совместимости для поддерживаемых старых игр</string>
+    <string name="heading">Совместимость игр</string>
+    <string name="setup">Включите этот модуль в Vector (Xposed API 102), отметьте две поддерживаемые игры, затем закройте и снова запустите каждую игру. Перезагрузка устройства не требуется.</string>
+    <string name="compatibility">Включить исправление совместимости</string>
+    <string name="restart_note">Изменения вступят в силу при следующем запуске процесса игры.</string>
+    <string name="open_game">Открыть игру</string>
+    <string name="not_installed">Не установлено</string>
+    <string name="not_installed_preconfigure">Вы можете настроить это заранее. Исправление применится после установки и запуска игры.</string>
+    <string name="not_run">Ещё не проверялось</string>
+    <string name="active">Совместимость включена</string>
+    <string name="last_status">Последний запуск: %1$s</string>
+    <string name="disabled">Совместимость отключена</string>
+    <string name="unsupported">Эта версия движка не поддерживается</string>
+    <string name="failed">Не удалось загрузить исправление совместимости</string>
+    <string name="waiting">Ожидание запуска игрового движка</string>
+    <string name="scope_note">Поддерживаются D4DJ D4U 1.2.1 и установленная セカイ 1.0.0 (com.sega.pjsekai.re), arm64. Исправляет вылет, связанный с отслеживанием памяти в старой версии Unity. Не предоставляет игровой контент и не восстанавливает онлайн-сервисы.</string>
+    <string name="about">О приложении</string>
+    <string name="source">Исходный код</string>
+    <string name="no_browser_found">Не найдено приложение браузера для открытия этой ссылки.</string>
+    <string name="licenses">Лицензии открытого ПО</string>
+    <string name="close">Закрыть</string>
+    <string name="prevent_life_loss">Не уменьшать жизни во время выступления</string>
+    <string name="prevent_life_loss_note">Включено по умолчанию для поддерживаемой пробной версии Sekai. Подсчёт промахов (Miss) и очков не изменяется. Требуется включённое исправление совместимости.</string>
+    <string name="title_tap">Нажатие для пропуска заставки с названием</string>
+    <string name="fast_transition">Ускорить переходы при загрузке выступления</string>
+    <string name="fast_transition_note">Укорачивает белую анимацию перехода. Загрузка ресурсов, готовность аудио и синхронизация трека сохраняются.</string>
+    <string name="crash_guard_blocked">Приостановлено защитой от сбоев</string>
+    <string name="crash_guard_reset">Сбросить защиту от сбоев</string>
+    <string name="crash_guard_reset_confirm">Сбросить защиту от сбоев для %1$s и снова включить хуки совместимости при следующем запуске?</string>
+    <string name="crash_guard_reset_action">Сбросить</string>
+    <string name="crash_guard_reset_done">Защита от сбоев сброшена. Перезапустите игру, чтобы снова включить хуки.</string>
+</resources>
