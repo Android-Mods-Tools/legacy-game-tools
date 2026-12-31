@@ -110,3 +110,9 @@ Legacy Game Tools didistribusikan di bawah [MIT License](../LICENSE) dan tidak m
 - [Lingkungan build](build-environment.md)
 - [Proses penandatanganan dan rilis](releasing.md)
 - [Optimasi CPU/memori dan cakupan pengujian](efficiency.md)
+
+## Dukung pengembangan
+
+Jika proyek ini bermanfaat bagi Anda, Anda bisa mendukung pengembangannya melalui [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Dukung pengembangan](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

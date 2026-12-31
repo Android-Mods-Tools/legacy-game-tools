@@ -110,3 +110,9 @@ Legacy Game Tools は [MIT ライセンス](LICENSE) で配布しています。
 - [ビルド環境](docs/build-environment.md)
 - [署名とリリース手順](docs/releasing.md)
 - [CPU・メモリ効率と検証範囲](docs/efficiency.md)
+
+## 開発を応援する
+
+このプロジェクトが役に立ったら、[GitHub Sponsors](https://github.com/sponsors/ryuya0124) で開発を応援していただけるとうれしいです。
+
+[![開発を応援する](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

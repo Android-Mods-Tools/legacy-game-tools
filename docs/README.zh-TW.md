@@ -110,3 +110,9 @@ Legacy Game Tools 依 [MIT License](../LICENSE) 釋出，未包含遊戲主程�
 - [建置環境](build-environment.md)
 - [簽署與釋出流程](releasing.md)
 - [CPU／記憶體效率與驗證範圍](efficiency.md)
+
+## 支持開發
+
+如果這個專案對你有幫助，歡迎透過 [GitHub Sponsors](https://github.com/sponsors/ryuya0124) 支持我的開發工作。
+
+[![支持開發](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

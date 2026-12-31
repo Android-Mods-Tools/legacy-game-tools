@@ -110,3 +110,9 @@ O Legacy Game Tools é distribuído sob a [MIT License](../LICENSE) e não inclu
 - [Ambiente de build](build-environment.md)
 - [Assinatura e processo de lançamento](releasing.md)
 - [Otimizações de CPU/memória e cobertura de testes](efficiency.md)
+
+## Apoie o desenvolvimento
+
+Se este projeto é útil para você, considere apoiar meu trabalho pelo [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Apoie o desenvolvimento](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)
